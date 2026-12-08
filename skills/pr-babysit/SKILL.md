@@ -1,6 +1,6 @@
 ---
 name: pr-babysit
-description: Use when babysitting a PR/MR until CI is green and every valid reviewer feedback is addressed — supports GitHub PR (gh) and GitLab MR (glab), triages comments into Valid / Discuss / Out-of-scope, addresses valid items with small commits and inline thread replies, escalates invisible findings (SonarQube/Snyk dashboards) and 3-round bot deadlocks, reports ready-to-merge (never auto-merges). Triggers — '監看 PR', 'babysit PR/MR', 'PR 顧到 merge', 'address review feedback', 'wait until CI green', '把 PR 顧到綠'. NOT for writing PR descriptions, NOT for diff code review (use pr-review), NOT for actually merging the PR (user does that).
+description: Use when babysitting a PR/MR until CI is green and every valid reviewer feedback is addressed — supports GitHub PR (gh) and GitLab MR (glab), triages comments into Valid / Discuss / Out-of-scope, also reads the pr-review sticky for the P3 / Q findings that never get an inline thread, addresses valid items with small commits and inline thread replies, escalates invisible findings (SonarQube/Snyk dashboards) and 3-round bot deadlocks, reports ready-to-merge (never auto-merges). Triggers — '監看 PR', 'babysit PR/MR', 'PR 顧到 merge', 'address review feedback', 'wait until CI green', '把 PR 顧到綠'. NOT for writing PR descriptions, NOT for diff code review (use pr-review), NOT for actually merging the PR (user does that).
 ---
 
 # pr-babysit
@@ -29,15 +29,58 @@ Terminal output (step 6 run report, Gate A / Gate B audit messages, invisible-fi
 
 ### 1. Snapshot
 
-Fetch: PR/MR metadata + head SHA, all checks / pipeline jobs, all review comments, all general comments, all review threads / discussions (with resolved state), the current user login.
+Fetch: PR/MR metadata + head SHA, all checks / pipeline jobs, all review comments, all general comments, all review threads / discussions (with resolved state), the current user login, and the `pr-review` sticky ([1.1](#11-pr-review-sticky)).
 
-For each thread you've previously replied to in this PR, cache `{file path, rule code or primary keyword, your reply summary}` — used by step 2 dedup.
+For each thread you've previously replied to in this PR, cache `{file path, rule code or primary keyword, your reply summary}` — used by step 2 dedup. For each sticky-only row you've fixed, cache `{finding id, sticky sha}` instead ([1.1](#11-pr-review-sticky)).
 
 Filter on **content**, not author:
 
 - **Drop** comments whose body is only CI status lines (build green/red, deploy event, "pipeline succeeded"). That is noise.
 - **Keep** any comment containing actionable signals (`Suggestion` / `Warning` / `Critical` / `Issue` / `quality gate` / `failed` / line-level review notes) — **even from bot accounts**. AI review bots, SonarQube, Snyk are _content_ bots, not noise bots.
-- Drop your own past replies and already-resolved threads.
+- Drop your own past replies and already-resolved threads. The `pr-review` sticky and its finding-root threads are neither, even when posted by your own login — the sticky is read through [1.1](#11-pr-review-sticky), never filtered out here.
+
+### 1.1 pr-review sticky
+
+`pr-review` opens an inline thread only for P0 / P1 / P2. **P3 and Q live only in its sticky comment**, so a snapshot of threads alone shows a PR whose only open findings are a nit or a question as clean. The sticky is a second feedback source: parse it into findings and triage them together with the inline comments in step 2. No sticky on the PR/MR → skip this section; nothing else changes.
+
+**Find it by its marker, never by author.** In a review ↔ fix loop `pr-review` and babysit often run as the same login. Several matches → the highest id is canonical.
+
+```bash
+# GitHub — the sticky is an issue comment
+gh api --paginate repos/$OWNER/$REPO/issues/$N/comments \
+  --jq '.[] | select(.body | contains("<!-- pr-review:sticky -->")) | {id, body}' | jq -s 'max_by(.id)'
+# GitLab — pin host + assert auth first (pr-review § glab auth); notes come newest-first, so paginate
+glab api --paginate "projects/$PROJECT/merge_requests/$IID/notes?per_page=100" \
+  | jq -s 'add | [.[] | select(.body | contains("<!-- pr-review:sticky -->"))] | max_by(.id)'
+```
+
+**Read these parts of the body.** The layout is owned by `pr-review` ([Output Format](../pr-review/SKILL.md#output-format)); the ledger's section titles stay English even when the prose is not, the decision layer's headings follow the PR's language.
+
+| Part | Shape | Means |
+| --- | --- | --- |
+| `<!-- pr-review:sha=<sha> -->` | marker | the HEAD the sticky was built for |
+| `**Open**:` line | `P2×1, P3×1, Q×3` (non-zero tiers only; `none` when empty; other fields follow on the same line — only the `P<n>×N` / `Q×N` tokens are counts) | unaccepted findings per tier |
+| `## 📋 Currently open (N) — awaiting author` | ``- **F<n>** <P-code> `<slug>` — <free text>`` | open findings nobody has answered |
+| `## ⏸️ Awaiting your decision (N)` | the same row, then `**Author** (rebutted \| wontfix \| deferred): …` and `**Recommend**: …` beneath it | the author answered; still open, still blocking |
+| `### ❓ F<n> …` under `❓ Spec gap questions` (when present) | the question itself | the full text of a Q row; without it, the row's own text and the decision-layer item that names the same `F<n>`, and if neither carries the question, report slug + location and say the text is not in the sticky |
+
+Both sections sit inside the sticky's collapsed `<details>` ledger — read the markdown body, not a rendered view. A row's free text (location, a `[thread](…)` link, a `sticky-only：…` note) varies: take id, P-code and slug from it, the rest is description. `↪ Accepted exceptions` are decided, `🔄 Last iteration changes` is a delta, `Checked & clean` is clean — none of them is inventory.
+
+**One finding, one item.** A P0–P2 finding usually sits in both channels. Match rows to inline comments by finding id (`<!-- pr-review:finding-id=F<n> -->` on the thread root). An id that has a finding-root thread, resolved or not, belongs to that thread — do not process its row a second time. A row with no such thread is **sticky-only**: every P3 and Q, any P2 held back by `pr-review`'s volume cap, and any row marked `⚠️ thread failed to post`.
+
+**Classify** (the step 2 buckets):
+
+- **⏸️ Awaiting your decision** (checked first, overrides the P-code) → hands off wherever the id appears — the row, its thread, the author's reply in it. No reply, no fix, no re-argument. Neither `Recommend: agree with author` nor `disagree` is acceptance or a licence to act; only the human moves the row.
+- **Q** → Discuss, always. A Q asks a person to answer, not the code to change: no reply, no implementation, even when one answer looks obvious. `pr-review` does not count a Q against its pass status; babysit does not report `ready-to-merge` over one, because the answer can change the PR.
+- **P0–P3** → bucketed like an inline comment of the same P-code, normally Valid. A P3 is fixed directly; it needs no Discuss detour. A sticky-only row carries only slug, location and a short note: read the code there, and if one edit does not follow, it is not Valid → Discuss, not a guess.
+
+**Unlisted findings.** `Open` counts every unaccepted finding; rows are the ones the sticky names. If a tier's count exceeds the rows you can read for it (`pr-review` collapses P3 beyond five into one counted line such as `🔧 <N> nits`), the difference is findings you cannot see. Do not guess at them and do not mine the diff for them. Work the rows you can read as usual; the unlisted count only decides the final status: report `<N> <tier> not listed in the sticky` under Discuss and stop at `needs-user-input`. A sticky with no `**Open**:` line at all is not in the format this section reads — same outcome; never treat it as empty.
+
+**Sticky vs HEAD.** A sticky describes the code at its `sha`, and only `pr-review` rewrites it; babysit never edits it. So: (a) before editing for a row, check the cited location at HEAD (lines move: match the code the row describes, not only the line number) — if the problem is already gone, drop the row from triage and note `F<n> (sticky) — already fixed at HEAD` under Addressed; (b) once you fix a sticky-only row, cache `{finding id, sticky sha}` — while the sticky still carries that sha the row stays addressed instead of re-opening on the next loop; (c) a newer sticky that still lists the id survived a re-review, which counts as one round toward step 2's 3-round escalation.
+
+**No thread, no reply.** A sticky-only fix has nothing to reply into, so step 3's reply and in-thread check do not apply, and neither does a top-level note per item. The commit message names the finding as `F<n>` (never `#<n>`, which GitHub autolinks to an issue), and the step 6 report lists it as `<SHA> → F<n> (sticky)`, noting that the sticky keeps listing it until `pr-review` re-runs.
+
+**Step 4.5 is unchanged.** Gates A / B keep reading inline comments only; a sticky row has no justification marker and must not be counted as "missing → Hygiene". A failing `pr-review` commit status is explained by the sticky (its `target_url`) — triage the rows, it is not an invisible finding.
 
 ### 2. Triage
 
@@ -46,16 +89,16 @@ Filter on **content**, not author:
 **Cross-round dedup** — for each new comment, check the cache from step 1:
 
 - Same file + same rule code (e.g. `CA1031`) OR same primary keyword as a thread you already replied to → treat as duplicate. Reply with one line linking back to the earlier thread, do not re-implement or re-explain.
-- Same issue surviving 3 rounds despite fix attempts → escalate to `needs-user-input` (the bot is stuck; user has to break the tie).
+- Same issue surviving 3 rounds despite fix attempts → escalate to `needs-user-input` (the bot is stuck; user has to break the tie). A sticky row's rounds are counted per [1.1](#11-pr-review-sticky).
 
-**Feedback** — bucket each remaining unresolved comment:
+**Feedback** — bucket each remaining unresolved comment, and each finding read from the `pr-review` sticky ([1.1](#11-pr-review-sticky)):
 
 - **Valid** — bug, security, logic error, clear actionable suggestion
 - **Discuss** — ambiguous, possible source misread, design tradeoff, scope unclear → **do NOT reply autonomously, do NOT implement** — collect for user
 - **Out-of-scope** — clearly outside this PR's stated goal → collect for user
 - **Spec change** — the fix would touch `beat/features/` or change what a Gherkin scenario says. The branch was archived before the PR, so this is a behaviour change the human has to see → treat as Discuss, report `needs-user-input`
 
-**Checks** — for each failing check: pull the failure log via CLI, diagnose root cause before attempting a fix (no patch without a named cause). Distinguish real failure vs flaky; only retry on evidence of flake. If the failure log doesn't contain the actual findings → invisible-findings gate above.
+**Checks** — for each failing check: pull the failure log via CLI, diagnose root cause before attempting a fix (no patch without a named cause). Distinguish real failure vs flaky; only retry on evidence of flake. If the failure log doesn't contain the actual findings → invisible-findings gate above (a failing `pr-review` status is the exception: its findings are the sticky, [1.1](#11-pr-review-sticky)).
 
 ### 3. Address (Valid + real failures only)
 
@@ -63,7 +106,7 @@ For each item:
 
 1. Implement the fix.
 2. Small commit, conventional commits format, one logical change per commit. Type cheat: behaviour change → `fix`; behaviour-preserving structure / readability (incl. lint suppressions) → `refactor`; non-source (CI, husky, tooling) → `chore`; pure docs → `docs`.
-3. Reply on the originating comment / discussion thread (template table below).
+3. Reply on the originating comment / discussion thread (template table below). A sticky-only row has no thread: skip this item and the next ([1.1](#11-pr-review-sticky)).
 4. Verify the reply landed **inside the thread**, not as a top-level note (see "Reply endpoints" below).
 
 **Reply endpoints by platform** — mismatching these creates orphan top-level notes:
@@ -280,9 +323,9 @@ Tracking: <if needed, opened followup issue X>
 
 ### 5. Decide
 
-- ✅ All checks green AND all Valid feedback resolved → **Report** (step 6)
+- ✅ All checks green AND all Valid feedback resolved AND no Discuss / Spec change item open (sticky Q, awaiting-decision and unlisted rows included) → **Report** (step 6) as `ready-to-merge`
 - 🟡 New comment / check status changed mid-cycle → back to step 1
-- 🔴 Hit 3-failure stop, invisible-findings gate, dedup 3-round escalation, OR something genuinely needs human judgment → **Report** with `blocked` / `needs-user-input`
+- 🔴 Hit 3-failure stop, invisible-findings gate, dedup 3-round escalation, any open Discuss / Spec change item, OR something else genuinely needs human judgment → **Report** with `blocked` / `needs-user-input`
 
 ### 6. Report (end of run, not auto-merge)
 
@@ -293,7 +336,7 @@ Checks: <green>/<total>
 Addressed (this run): <list of SHA → comment ref + one-liner>
 
 Awaiting your decision:
-  Discuss (I did NOT reply): <list with comment text + my read of the ambiguity>
+  Discuss (I did NOT reply): <list with comment text + my read of the ambiguity; for sticky rows: a Q's question, an awaiting-decision row's author reason + pr-review's Recommend line, and any `<N> <tier> not listed in the sticky`>
   Out-of-scope: <list>  → open follow-up issues for any of these? (y/N per item)
 
 Blockers (if any): <description + what I tried>
@@ -305,7 +348,7 @@ After the report, if there are out-of-scope items, ask once: open follow-up issu
 
 ## What I never do without asking
 
-- Reply, dismiss, or implement based on **Discuss** items — list them, stop.
+- Reply, dismiss, or implement based on **Discuss** items — list them, stop. That includes a sticky Q and a sticky row awaiting the author's decision.
 - Open follow-up issues for **Out-of-scope** items without confirming the list with the user first.
 - Merge the PR/MR. Even when fully green, report ready-to-merge and let the user run the merge.
 - Force-push, amend pushed commits, skip hooks (`--no-verify`), or bypass signing.
