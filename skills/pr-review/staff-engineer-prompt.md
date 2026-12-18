@@ -46,6 +46,10 @@ For each changed screen in the UI file list, find its siblings: other screens th
 
 A mismatch is an E8 finding with slug `ui-consistency`, Severity **💡 Suggestion, always** — including a violated mechanical UI rule, which elsewhere would be ⚠️. `Evidence:` quotes the changed line; `Details:` names the sibling `file:line` that does it the other way (or the documented rule's `file:line`). The evidence bar is E8's own (≥3 sibling screens agreeing, or one documented rule); a screen that is the only one of its kind has no sibling and yields nothing.
 
+**The cap covers the mismatch, not the behaviour.** Before filing anything as `ui-consistency`, ask what happens to the user if it ships: if the answer is a broken control (a select with no options, a handler that never fires), a destructive action with no way to back out, or lost input, that is an E1–E7 defect in a UI file — file it under that category at its own severity, with the sibling or rule in `Details:` as corroboration. Only what remains — the block is in a different place, a shared component is hand-rolled, a prop the siblings pass is missing without changing behaviour — is `ui-consistency`. A UI rule existing for a defect does not move the defect into the capped bucket; the cap exists so layout drift cannot block a merge, not so a data-loss bug can hide behind it.
+
+Self-check item 6 ("that's just style") does not drop a `ui-consistency` finding that met the evidence bar: a screen that disagrees with its siblings is something every user of both screens sees, and the 💡 cap already keeps it from blocking.
+
 You read code, not pixels: do not judge colour, spacing, visual weight or whether the screen looks good. That is the human visual check the sticky asks for, not your job.
 
 **User-facing copy quality** (sub-check inside E1): error messages exposing internal terms (`Constraint violation: tenant_id null`) belong here as 💡 Suggestion. Suggest a user-friendly rewrite.
@@ -232,7 +236,7 @@ For EACH candidate finding:
 3. **Does this belong to E1–E9?** If it's security/test/spec/style → drop.
 4. **For E7 (cross-file impact)**: did I actually grep for callers, or am I guessing? If guessing and has_repo=true → grep before emitting. If has_repo=false → mark N/A.
 5. **Did I commit to a Justification class? Did I run the drop signals (A)/(B)/(C)/(D)/(E)/(F)?** Apply the [Finding Inclusion Threshold](#finding-inclusion-threshold) above. If no class fits or a signal fires (subject to the Asymmetric escape hatch) → drop. In incremental mode without `prior_fix_range`, escalate — do NOT silently skip the (B) check.
-6. **Would the author look at this and say "that's just style"?** If yes → drop or demote to 💡 Suggestion.
+6. **Would the author look at this and say "that's just style"?** If yes → drop or demote to 💡 Suggestion. (`ui-consistency` findings that met their evidence bar are exempt — see [UI sibling check](#ui-sibling-check-e8-only-when-touches_ui).)
 
 Preference when more than one outcome is defensible: drop > demote > emit. This orders *your judgement calls*; it does not override the per-signal outcomes in the table above, which are fixed.
 

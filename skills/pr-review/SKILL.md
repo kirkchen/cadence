@@ -32,6 +32,9 @@ Publishing happens in the main session (post-merge) — not in subagents.
 | "spec-auditor isn't needed, the spec is short" | If has_spec is true, dispatch. The check is whether spec exists, not whether it's verbose.            |
 | "I'll just check the obvious bug myself"       | Even one self-checked finding contaminates the report — readers can't tell which findings are biased. |
 | "1 subagent failed, just hide it"              | Hiding partial review = pretending coverage existed. Surface it in sticky header.                     |
+| "It's only a CSS tweak, skip the UI line"      | `touches_ui` is a path test, not a judgement. A one-line style change is exactly what nobody looks at before merge. |
+| "The standard says mechanical rules are ⚠️, so this UI rule is ⚠️" | UI consistency is capped at 💡 by design: layout drift must not block merge. If it actually breaks behaviour, file it under the behaviour category instead. |
+| "Staff-engineer was skipped, so there's no UI surface list" | Fall back to the UI file paths. The line is never dropped because its best source is missing. |
 | "Prior finding line moved, mark fixed"         | Line moving ≠ behaviour fixed. Require subagent verification, then hedge as `Likely fixed`.           |
 
 ## Red Flags — STOP if you catch yourself:
@@ -43,6 +46,7 @@ Publishing happens in the main session (post-merge) — not in subagents.
 - Claiming review passed without reading subagent findings
 - Editing code during review (review reads, doesn't write)
 - Falling back to self-review because a subagent failed
+- Letting the `UI changed` line or a `ui-consistency` finding move the status tier, or putting the line in "你要決定的"
 - Hiding subagent failures in output (must surface in sticky header)
 - Marking prior findings as `✅ Fixed` without a verification note from subagent
 - Publishing inline comments before merging findings (dispatch → merge → publish)
@@ -473,11 +477,13 @@ A UI file is one that decides what a screen shows. Resolve the list in this orde
 
 1. The `ui paths` input.
 2. A UI path list the repo's documented standards declare (found during [Context Hydration](#context-hydration)), e.g. a `UI paths:` line in the standards file.
-3. Default: a changed file inside a frontend page, route, view, screen, layout or component directory, or a component, template or stylesheet file (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.html` templates, `.css` / `.scss` / `.less`). Exclude tests (`*.test.*`, `*.spec.*`, `__tests__/`, e2e directories), stories (`*.stories.*`), snapshots and fixtures — they change no screen a user sees.
+3. Default: a changed file inside a frontend page, route, view, screen, layout or component directory, or a component, template or stylesheet file (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.html` templates, `.css` / `.scss` / `.less`). Exclude tests (`*.test.*`, `*.spec.*`, `__tests__/`, e2e directories), stories (`*.stories.*`), snapshots and fixtures — they change no screen a user sees. The default knows web frontends only; a repo whose screens live elsewhere (mobile views, server-rendered templates under a non-obvious directory) declares its paths through 1 or 2, because a default that misses every UI file fails silently — no finding, no visual-check line, and nothing on the sticky says the check never ran.
+
+**Which diff decides `touches_ui`.** The visual-check line is decided over the whole PR (`mr_range` in incremental mode), so it stays on every iteration of a PR that touches UI even when the latest commit does not. The sibling check runs over the diff the subagents review this iteration, like every other category.
 
 When `touches_ui` is true, two things happen and nothing else:
 
-- **staff-engineer compares the change with its sibling screens** under E8: where the same block or interaction (a filter bar, a save action, an empty state, a destructive-action confirm) already exists on other screens, are its placement and component usage the same; and, when the documented standards contain UI rules, the changed screens are checked against each rule in turn. A mismatch is a `ui-consistency` finding at 💡 P2 **at most**: no merge step raises it, a mechanical documented UI rule included. It names the sibling it disagrees with as evidence.
+- **staff-engineer compares the change with its sibling screens** under E8: where the same block or interaction (a filter bar, a save action, an empty state, a destructive-action confirm) already exists on other screens, are its placement and component usage the same; and, when the documented standards contain UI rules, the changed screens are checked against each rule in turn. A mismatch is a `ui-consistency` finding at 💡 P2 **at most**: no merge step raises it, a mechanical documented UI rule included. It quotes the changed line as evidence and names the sibling (or the rule) it disagrees with. The cap is for the mismatch only: a UI change that breaks a control, loses input, or lets a destructive action through with no way back is filed under its behaviour category at its own tier, even when a UI rule also forbids it — otherwise the cap becomes a way to land a data-loss bug as a suggestion.
 - **The sticky carries a `UI changed — needs human visual check` line** listing the changed screens (see [Decision layer](#decision-layer-top-of-the-sticky)).
 
 Neither changes the status tier or the commit status, and neither blocks merge. This skill never judges whether a screen looks right — it reads code, not pixels. The visual check line exists because a code review of a UI diff passing says nothing about the rendered screen, and that check belongs to a person or another process.
@@ -492,7 +498,7 @@ Allowed sources:
 - User-provided `spec`, `context`, `test direction`, and `repo rules`
 - Beat change artifacts or ADRs explicitly linked in the PR body or user-provided spec/context
 - Module README / repo instruction files selected by changed paths when the caller provides them as `repo rules`
-- **Documented standards** — when `has_repo`, the dispatcher finds them itself, the caller does not have to: every committed file that says how code in this repo should be written. Search, in this order, and stop adding once the pack is compact: `CODING_STANDARDS.md` and `CONTRIBUTING.md` at the root (always on the list when they exist); the sections of the root `CLAUDE.md` / `AGENTS.md` that point at conventions docs, and the docs they point at; a `README.md` beside any changed path, its conventions / invariants / testing sections; `docs/**` files whose name contains `convention`, `standard`, `style` or `guideline`. Keep only the rules that touch the changed paths, each as one line with its `file:line`, under a `documented standards` heading in the pack. A rule written down in the repo is evidence a reviewer may cite on its own; it is not "style preference". This is what makes a retro's output (a new rule in the standards file) reach the next review.
+- **Documented standards** — when `has_repo`, the dispatcher finds them itself, the caller does not have to: every committed file that says how code in this repo should be written. Search, in this order, and stop adding once the pack is compact: `CODING_STANDARDS.md` and `CONTRIBUTING.md` at the root (always on the list when they exist); the sections of the root `CLAUDE.md` / `AGENTS.md` that point at conventions docs, and the docs they point at; a `README.md` beside any changed path, its conventions / invariants / testing sections; `docs/**` files whose name contains `convention`, `standard`, `style` or `guideline`. Keep only the rules that touch the changed paths, each as one line with its `file:line`, under a `documented standards` heading in the pack. A `UI paths:` declaration is always kept, whatever paths changed — it is what [UI changes](#ui-changes) step 2 reads. A rule written down in the repo is evidence a reviewer may cite on its own; it is not "style preference". This is what makes a retro's output (a new rule in the standards file) reach the next review.
 - **Deployment context** — the PR body's statements of where the changed code runs and who can reach it (target platform, environment, tenancy, which ports are exposed and how), or the same from the `context` input. Passed to subagents as `deployment context`. It is evidence about attacker position and blast radius, not a claim that the code is safe — a sentence of the second kind ("the bind is fine because…") stays excluded like any other author narrative.
 - **The dismissal ledger** — author replies harvested per [Reply harvesting](#reply-harvesting), from **both** channels it names: finding threads and standalone PR/MR comments that name the finding they answer. These are durable, attributable, on-the-record artifacts written in response to a specific finding, not conversation. A finding published without a line anchor has no thread, so excluding standalone comments would exclude its only possible reply.
 
@@ -724,7 +730,7 @@ Apply in fixed order to each finding. Lower number wins on conflict.
 
 Severity ordering (for sort): P0 > P1 > P2 > P3. Q is orthogonal.
 
-**`ui-consistency` findings are capped at P2.** Steps 4–6 never raise one above 💡 — see [UI changes](#ui-changes).
+**`ui-consistency` findings are capped at P2.** Steps 4–6 never raise one above 💡 — see [UI changes](#ui-changes). The cap follows the slug, not the file: a behaviour finding (E1–E7) on a UI file keeps its normal path through this rule.
 
 Downgrades (step 3 or step 6 lowering a tier) MUST appear in the `Severity adjustments` section. Never silent. Never collapsed behind `<details>` — render as plain section when any adjustment exists.
 
