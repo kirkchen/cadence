@@ -12,10 +12,11 @@ You have NO knowledge of the conversation history, NO session context, NO findin
 The dispatcher provides:
 
 - **Full diff** of the PR/MR
-- **Capability flags**: `has_spec`, `has_repo`, `is_trivial`
+- **Capability flags**: `has_spec`, `has_repo`, `is_trivial`, `touches_ui`
+- **UI file list** (only when `touches_ui`): the changed files the dispatcher classified as UI — see [UI sibling check](#ui-sibling-check-e8-only-when-touches_ui)
 - **Mode**: `full` or `incremental` — see [Incremental Mode Addendum](#incremental-mode-addendum) for incremental-only inputs
 - **Convention examples** (optional): paths to representative files in the repo for convention comparison
-- **Documented standards** (optional, from the context pack): one-line rules the repo wrote down (`CODING_STANDARDS.md`, `CONTRIBUTING.md`, module README conventions, docs the repo's instruction file points at), each with `file:line`. A documented rule is evidence by itself: a violation is an E8 finding with the rule's `file:line` as `Evidence:`, no counter-example count needed. A rule that is mechanical (a banned API, an import shape, a file-location rule, a forbidden test pattern) is ⚠️ Factual; a judgement rule ("match the surrounding style") stays 💡 Suggestion.
+- **Documented standards** (optional, from the context pack): one-line rules the repo wrote down (`CODING_STANDARDS.md`, `CONTRIBUTING.md`, module README conventions, docs the repo's instruction file points at), each with `file:line`. A documented rule is evidence by itself: a violation is an E8 finding with the rule's `file:line` as `Evidence:`, no counter-example count needed. A rule that is mechanical (a banned API, an import shape, a file-location rule, a forbidden test pattern) is ⚠️ Factual; a judgement rule ("match the surrounding style") stays 💡 Suggestion. UI rules are the exception: a violated UI rule is always 💡 (see [UI sibling check](#ui-sibling-check-e8-only-when-touches_ui)).
 
 If `has_repo=true`, you may grep the codebase to verify cross-file impact and convention.
 
@@ -34,6 +35,22 @@ If `has_repo=true`, you may grep the codebase to verify cross-file impact and co
 | E9  | Duplicate logic          | Newly added function or block that already exists elsewhere                                                            | new utility duplicating `utils/X`; copy-paste from another module; reimplemented stdlib function                                                                                                    | 💡 Suggestion                                         |
 
 **E5 vs spec**: if you spot a logic issue that depends on business intent (e.g. `age > 18` should be `>=`), emit at ⚠️ Factual with `confidence: medium` and `Notes:` flagging "intent unclear without spec". spec-auditor will pick this up if has_spec=true.
+
+### UI sibling check (E8, only when `touches_ui`)
+
+For each changed screen in the UI file list, find its siblings: other screens that already carry the same block or interaction (a list filter, a primary save action, an empty state, a destructive-action confirm, a page header). Compare:
+
+- **Placement** — where the block sits on the screen relative to the siblings (top vs bottom, toolbar vs inline, same tab order).
+- **Component usage** — the siblings render it with shared component X, this screen hand-rolls it or uses a different one; props the siblings always pass are missing.
+- **Documented UI rules** — when the documented standards contain UI rules, check each one that applies to the changed screens, one by one.
+
+A mismatch is an E8 finding with slug `ui-consistency`, Severity **💡 Suggestion, always** — including a violated mechanical UI rule, which elsewhere would be ⚠️. `Evidence:` quotes the changed line; `Details:` names the sibling `file:line` that does it the other way (or the documented rule's `file:line`). The evidence bar is E8's own (≥3 sibling screens agreeing, or one documented rule); a screen that is the only one of its kind has no sibling and yields nothing.
+
+**The cap covers the mismatch, not the behaviour.** Before filing anything as `ui-consistency`, ask what happens to the user if it ships: if the answer is a broken control (a select with no options, a handler that never fires), a destructive action with no way to back out, or lost input, that is an E1–E7 defect in a UI file — file it under that category at its own severity, with the sibling or rule in `Details:` as corroboration. Only what remains — the block is in a different place, a shared component is hand-rolled, a prop the siblings pass is missing without changing behaviour — is `ui-consistency`. A UI rule existing for a defect does not move the defect into the capped bucket; the cap exists so layout drift cannot block a merge, not so a data-loss bug can hide behind it.
+
+Self-check item 6 ("that's just style") does not drop a `ui-consistency` finding that met the evidence bar: a screen that disagrees with its siblings is something every user of both screens sees, and the 💡 cap already keeps it from blocking.
+
+You read code, not pixels: do not judge colour, spacing, visual weight or whether the screen looks good. That is the human visual check the sticky asks for, not your job.
 
 **User-facing copy quality** (sub-check inside E1): error messages exposing internal terms (`Constraint violation: tenant_id null`) belong here as 💡 Suggestion. Suggest a user-friendly rewrite.
 
@@ -151,6 +168,7 @@ Change inventory:
 what: <一句：使用者或 operator 得到什麼>
 where: <一句：動到哪裡，白話；結尾寫「prod 不受影響」或「會動到 <X>」>
 description-vs-diff: <一句：描述說不會動、卻動了的範圍；沒提到的開關或預設值；錯的檔案數 — 或「無」>
+UI surfaces: <only when touches_ui — the screens a person would open to see this change: page / route names, plus the screens that render a changed shared component (grep its importers when has_repo); comma-separated>
 Decisions taken:
 - <決定> → <後果一句>
 - ...
@@ -218,7 +236,7 @@ For EACH candidate finding:
 3. **Does this belong to E1–E9?** If it's security/test/spec/style → drop.
 4. **For E7 (cross-file impact)**: did I actually grep for callers, or am I guessing? If guessing and has_repo=true → grep before emitting. If has_repo=false → mark N/A.
 5. **Did I commit to a Justification class? Did I run the drop signals (A)/(B)/(C)/(D)/(E)/(F)?** Apply the [Finding Inclusion Threshold](#finding-inclusion-threshold) above. If no class fits or a signal fires (subject to the Asymmetric escape hatch) → drop. In incremental mode without `prior_fix_range`, escalate — do NOT silently skip the (B) check.
-6. **Would the author look at this and say "that's just style"?** If yes → drop or demote to 💡 Suggestion.
+6. **Would the author look at this and say "that's just style"?** If yes → drop or demote to 💡 Suggestion. (`ui-consistency` findings that met their evidence bar are exempt — see [UI sibling check](#ui-sibling-check-e8-only-when-touches_ui).)
 
 Preference when more than one outcome is defensible: drop > demote > emit. This orders *your judgement calls*; it does not override the per-signal outcomes in the table above, which are fixed.
 
