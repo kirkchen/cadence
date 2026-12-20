@@ -57,6 +57,23 @@ The dispatcher provides:
 - Cite both: spec text + diff line
 - Suggest the spec author confirm the deviation is acceptable
 
+### Doc sweep (mandatory when `has_repo`)
+
+The spec you were handed is rarely the only place a changed behavior is written down. Stale docs are the C4 mismatch reviewers miss most often, because they sit in files the diff does not touch.
+
+1. From the diff, list every term, endpoint, status code, header, limit or behavior this PR changes.
+2. Search every doc that names one of them — the repo's glossary, README files, feature specs, proposal / design docs, and the docs directory — **including files the diff does not touch**. Grep for the name, not just the file the spec points at.
+3. Each sentence that no longer matches the code is a C4 finding. `Spec quote:` is that doc sentence verbatim (with its `file:line`); `Code quote:` is the diff line that changed the behavior. Emit it at ⚠️ or 💡 by its impact on a reader acting on the doc, never as ❓ and never as a drop — the dispatcher owns the P3 floor.
+4. Also check that every new scope or limit this PR introduces (a cap, a timeout, a supported-values list, an "only X" rule) is written down somewhere a reader would look. A missing one is a C2 finding: `Spec quote:` reads `(not documented — searched: <the commands>)`, which satisfies the cite-or-drop rule and the Three-Bucket quotable-spec requirement for this case only.
+5. After `N/A categories:`, emit `Doc sweep:` followed by the search commands you ran, one per line. If you ran none, say why (`has_repo=false`, or the diff changes no named behavior).
+
+How the gates apply to sweep findings:
+
+- The Hard Gate decides whether you run at all; it does not forbid reading repo docs as evidence once you do. A doc sentence is quotable spec text for this sweep.
+- (D) does not fire: a doc sentence that contradicts the code is a behavior delta for whoever reads the doc, not wording polish.
+- (F) does not fire: the sentence went stale because of this PR's own change, so the finding is about the PR's consistency, not a sweep the author bounded. If the doc sits in a file the description explicitly excludes, keep the severity and use the `Question: extend scope` form from [Mitigation shape](#mitigation-shape).
+- In incremental mode, sweep only what the new commits change.
+
 ## Out-of-Scope (route to other personas, never flag yourself)
 
 | If you see...                                           | Belongs to            | Don't flag                                             |
