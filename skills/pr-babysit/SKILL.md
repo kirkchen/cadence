@@ -37,7 +37,7 @@ Filter on **content**, not author:
 
 - **Drop** comments whose body is only CI status lines (build green/red, deploy event, "pipeline succeeded"). That is noise.
 - **Keep** any comment containing actionable signals (`Suggestion` / `Warning` / `Critical` / `Issue` / `quality gate` / `failed` / line-level review notes) — **even from bot accounts**. AI review bots, SonarQube, Snyk are _content_ bots, not noise bots.
-- Drop your own past replies and already-resolved threads. The `pr-review` sticky and its finding-root threads are neither, even when posted by your own login — the sticky is read through [1.1](#11-pr-review-sticky), never filtered out here.
+- Drop your own past replies and already-resolved threads. The `pr-review` sticky and its unresolved finding-root threads are not your replies, even when posted by your own login — keep them. A resolved finding-root thread is dropped like any other resolved thread, but that does not close its finding: if the sticky still lists the id as open, the row comes back through [1.1](#11-pr-review-sticky). The sticky itself is read through 1.1, never filtered out here.
 
 ### 1.1 pr-review sticky
 
@@ -66,7 +66,7 @@ glab api --paginate "projects/$PROJECT/merge_requests/$IID/notes?per_page=100" \
 
 Both sections sit inside the sticky's collapsed `<details>` ledger — read the markdown body, not a rendered view. A row's free text (location, a `[thread](…)` link, a `sticky-only：…` note) varies: take id, P-code and slug from it, the rest is description. `↪ Accepted exceptions` are decided, `🔄 Last iteration changes` is a delta, `Checked & clean` is clean — none of them is inventory.
 
-**One finding, one item.** A P0–P2 finding usually sits in both channels. Match rows to inline comments by finding id (`<!-- pr-review:finding-id=F<n> -->` on the thread root). An id that has a finding-root thread, resolved or not, belongs to that thread — do not process its row a second time. A row with no such thread is **sticky-only**: every P3 and Q, any P2 held back by `pr-review`'s volume cap, and any row marked `⚠️ thread failed to post`.
+**One finding, one item.** A P0–P2 finding usually sits in both channels. Match rows to inline comments by finding id (`<!-- pr-review:finding-id=F<n> -->` on the thread root). An id whose finding-root thread is **unresolved** belongs to that thread — do not process its row a second time. Every other row is **sticky-only**: every P3 and Q, any P2 held back by `pr-review`'s volume cap, any row marked `⚠️ thread failed to post`, and any row whose thread was **resolved** while the sticky still lists it as open. Resolving a thread is not a fix — the open row says the finding outlived it — so check that row at HEAD per (a) under Sticky vs HEAD: if the problem is gone, it is `already fixed at HEAD`; if it is still there, bucket it by its P-code like any other row (Valid when one edit follows from it, Discuss when it does not). Its thread stays resolved: the fix follows No thread, no reply below, and you do not reopen or reply into the thread.
 
 **Classify** (the step 2 buckets):
 
