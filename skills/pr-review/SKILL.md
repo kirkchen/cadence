@@ -86,7 +86,7 @@ digraph pr_review {
     "security-reviewer" [shape=box];
     "staff-engineer" [shape=box];
     "sdet" [shape=box];
-    "has_spec?" [shape=diamond];
+    "has_spec or doc sweep?" [shape=diamond];
     "spec-auditor" [shape=box];
     "Skip spec-auditor" [shape=box];
     "Collect + Dedup" [shape=box];
@@ -104,9 +104,9 @@ digraph pr_review {
     "Parallel dispatch" -> "security-reviewer";
     "Parallel dispatch" -> "staff-engineer";
     "Parallel dispatch" -> "sdet";
-    "Parallel dispatch" -> "has_spec?";
-    "has_spec?" -> "spec-auditor" [label="yes"];
-    "has_spec?" -> "Skip spec-auditor" [label="no"];
+    "Parallel dispatch" -> "has_spec or doc sweep?";
+    "has_spec or doc sweep?" -> "spec-auditor" [label="yes"];
+    "has_spec or doc sweep?" -> "Skip spec-auditor" [label="no"];
     "security-reviewer" -> "Collect + Dedup";
     "staff-engineer" -> "Collect + Dedup";
     "sdet" -> "Collect + Dedup";
@@ -150,7 +150,7 @@ digraph pr_review {
 - Inline: `spec: this PR implements PCI DSS v4.0 logical isolation`
 - Multiple: `spec: design doc at X, acceptance criteria in Jira ABC-123`
 
-If absent → spec-auditor not dispatched. Other subagents do not reference spec.
+If absent (and the PR description states no goal/requirement) → spec-auditor runs the doc sweep only, and is skipped when `is_trivial` or `has_repo=false`. Other subagents do not reference spec.
 
 **`test direction`** — tells sdet how to evaluate test coverage. All sub-fields optional:
 
@@ -352,6 +352,7 @@ Skip Publishing. Skip sticky/inline markdown construction. Emit one JSON documen
   "base": "origin/main",
   "head": "<HEAD sha>",
   "last_sha": "<sha or null>",
+  "skill_digest": "<12 hex, or unknown>",
   "status": "PASSED | PASSED_WITH_NOTES | REVIEW_BEFORE_MERGE | BLOCKED | PARTIAL | NOOP",
   "status_heading": "✅ pr-review: PASSED | 🟡 pr-review: PASSED WITH NOTES | 🟠 pr-review: REVIEW BEFORE MERGE | 🔴 pr-review: BLOCKED | ⚠️ pr-review: PARTIAL",
   "open_counts": { "P0": 0, "P1": 0, "P2": 0, "P3": 0, "Q": 0 },
@@ -437,7 +438,7 @@ Compute before dispatch:
 
 | Flag         | Default | Set when                                                          | Effect                   |
 | ------------ | ------- | ----------------------------------------------------------------- | ------------------------ |
-| `has_spec`   | false   | spec input present OR PR description has goal/requirement section | dispatch spec-auditor    |
+| `has_spec`   | false   | spec input present OR PR description has goal/requirement section | spec-auditor checks C1–C4; without it, doc sweep only |
 | `has_repo`   | true    | repo access available (grep / index / LSP)                        | enable cross-file checks |
 | `is_trivial` | false   | <50 LOC AND (docs-only OR pure rename OR pure type-only)          | skip staff-engineer      |
 | `touches_ui` | false   | ≥1 changed file is a UI file, per [UI changes](#ui-changes)       | staff-engineer runs the sibling-screen check under E8; sticky carries the visual-check line |
@@ -456,7 +457,7 @@ Under `is_prose`, these classes are capped at **P3** no matter how certain the f
 - Cross-reference line numbers in a design document
 - Symmetry gaps — "the sibling scenario has this step / error path / negative case, this one should too"
 - Counts and totals that drifted (`11 items` → `12 items`)
-- Sweep completeness — "the same term also appears in N files outside this diff" (also check drop signal (F) scope-declared)
+- Sweep completeness — "the same *term* also appears in N files outside this diff", where the old term still tells the reader the right thing (also check drop signal (F) scope-declared). A sentence that states the *behavior* wrongly is not in this class, however it was found: if a reader who follows it would do the wrong thing, it is P2
 
 **Check the P0–P1 list below first.** The capped classes are shapes, not subjects: a finding *shaped* like "this section does not state X" is capped only after it fails every carve-out. In a replay of these rules, an unstated default-open permission was filed as a symmetry gap and capped at P3 — it belongs to the last carve-out and should have stayed P1. Match against the carve-outs, then fall through to the cap.
 
@@ -565,7 +566,7 @@ Default dispatch (the 4 review roles in one message, each blocking — see **Blo
 | security-reviewer | `security-reviewer-prompt.md` | always                      |
 | staff-engineer    | `staff-engineer-prompt.md`    | always (skip if is_trivial) |
 | sdet              | `sdet-prompt.md`              | always                      |
-| spec-auditor      | `spec-auditor-prompt.md`      | only if has_spec            |
+| spec-auditor      | `spec-auditor-prompt.md`      | has_spec, or has_repo and not is_trivial (doc sweep only) |
 | rebuttal-assessor | inline prompt below           | only if the dismissal ledger is non-empty |
 
 **rebuttal-assessor** runs once per iteration with the ledger, and produces the `Recommend:` line for each [⏸️ Awaiting decision](#awaiting-decision) row. It is a separate dispatch, not a dispatcher-side judgement, for the same reason the four review roles are: whoever holds the original finding in working memory is the wrong party to weigh an argument against it.
@@ -604,7 +605,8 @@ Each subagent receives:
 - Capability flags (has_spec, has_repo, is_trivial, touches_ui) — staff-engineer also gets the resolved UI file list when `touches_ui`
 - Mode (`full` / `incremental`)
 - Compact context pack from [Context Hydration](#context-hydration), including its `documented standards` lines — staff-engineer enforces them under E8, sdet under T-categories for testing conventions
-- Role-specific inputs only where applicable (spec content for spec-auditor, test direction for sdet)
+- Role-specific inputs only where applicable (spec content and the full PR description for spec-auditor, test direction for sdet)
+- **Declared defects** — every known issue, follow-up or accepted-risk line in the PR description and in the verification notes it links, verbatim with its location. Pass them to all four roles as claims to check, not as decisions already made
 - Deployment context from [Context Hydration](#context-hydration), whenever the PR body or `context` input states one — security-reviewer's § Attacker position depends on it, and "none provided" is itself a value that means every network position is in play
 - In `incremental` mode (dispatcher MUST provide all four):
   - Prior findings JSON (subagent's own category scope only)
@@ -619,6 +621,31 @@ Each subagent receives:
 The failure this prevents is silent. With background dispatch the dispatcher gets woken per completion, narrates "waiting for the rest", and ends its turn; a non-interactive host (CI runner, ACP/SDK-driven worker, any headless session) treats that turn ending as the run ending, and every report still in flight is discarded. The PR gets no sticky, no inline comments, no failure notice — indistinguishable from "the review never triggered". Observed in production over 2026-08-11..08-17: same trigger, same skill, some runs published and some vanished, purely on whether the last subagent beat the dispatcher's turn end.
 
 **Threshold inlining**: the [Finding Inclusion Threshold](#finding-inclusion-threshold) is inlined directly in each subagent prompt (`security-reviewer-prompt.md` / `staff-engineer-prompt.md` / `sdet-prompt.md` / `spec-auditor-prompt.md`). Dispatcher does NOT need to prepend threshold text — subagents apply it from their baked-in section. This avoids relying on dispatcher's "good behavior" to inject the gate on every invocation.
+
+### Host mapping
+
+What to check and how to rate it is the same on every host. Only the mechanics differ:
+
+| Step | Claude Code | Kiro CLI | Any other host |
+| ---- | ----------- | -------- | -------------- |
+| Start a reviewer | `Agent` with `run_in_background: false` | `invoke_sub_agent` | the host's subagent tool, in its blocking form |
+| Start all of them | one message, one call per role | one turn, one call per role | together when the host allows it, otherwise one after another |
+| Hand over the role prompt | full text of the prompt file in the prompt | the prompt file in `contextFiles`, or its full text | full text |
+| Wait | the calls return the reports | do not write any output until every report has returned | same |
+
+Rules that hold on every host:
+
+- Never replace a role prompt with your own summary of it, and never merge two roles into one subagent.
+- Ask each subagent to return its complete report, tables included. A report cut for length is an incomplete report.
+- If a host cannot start subagents at all, report failure. Do not review in the main session.
+
+### Report completeness check
+
+Before Dedup, confirm that sdet returned a `Behavior coverage:` block and spec-auditor a `Doc sweep:` block with checked sentences. If one is missing, ask that subagent once for the missing block (start it again when the host cannot resume it). If it is still missing, render the header as `⚠️ Partial — <subagent> returned no <block>` and do not list `test-coverage` / `doc-drift` under `Checked & clean`.
+
+`test-coverage` may appear under `Checked & clean` only when the coverage table has no uncovered row that became a finding, and its evidence is the count line (`14 behaviors, 14 asserted`). "Each file has tests" is not evidence.
+
+Every row marked `uncovered` or `contradicts` ends as a finding or as `not listed: <reason>`. The tables themselves are working material: do not publish them. In `dry-run` and `mode: local`, print them after the output so the caller can audit the run.
 
 ### Incremental-mode subagent additions
 
@@ -743,7 +770,7 @@ Noise, not inaccuracy, is what makes a reviewer get ignored. Google's Tricorder 
 | Cap                         | Rule                                                                                                       |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | **P2 inline per iteration** | At most **12** P2 inline threads, dropped by ascending confidence; the remainder moves to the sticky as a counted line. P0 and P1 are **exempt from the cap entirely** — every one of them opens a thread, however many there are. A review carrying more than a handful of P0/P1 is not a volume problem to be trimmed. |
-| **P3 per review**           | At most **5** listed individually in the sticky. Beyond that render `plus <N> similar items` and drop the detail. |
+| **P3 per review**           | At most **5** listed individually in the sticky, the ones a reader is most likely to act on first. Beyond that render `plus <N> similar items` and drop the detail. A P3 must name who would be misled or what would go unnoticed; one that cannot is not a finding and is not counted. |
 | **Iteration 2+**            | Only P0 / P1 open new inline threads. New P2 / P3 findings are collected into one sticky line.               |
 | **Iteration 3+**            | Only P0 / P1 open new inline threads, and P1 only when it is *new this iteration* — a P1 already carrying a thread from an earlier iteration is not re-opened. Everything else goes to the sticky. |
 
@@ -759,6 +786,8 @@ Rationale for the iteration ramp: a one-line fix must not reach round seven on s
 
 - Same `file:line` + same category → keep highest base severity, attribute to all reporting subagents
 - Same issue described differently across subagents → merge into one finding with combined notes
+- Same root cause in several places → one finding at the highest tier among them, other places in `Details`. This covers the same wrong statement in several docs, and several untested behaviors that one new test case or `describe` block would cover
+- `author-declared` findings stay in the list and in `Open`. The decision layer may ask the reader to accept one, with its F-id, but never carries one *instead of* a finding: disclosure by the author is not acceptance
 - Cross-cutting (e.g. staff-eng AND sdet both flag missing test for SQL injection) → keep both, dispatcher cross-references
 
 ## Output Language
@@ -997,7 +1026,7 @@ The `<details>` block carries the sections below and **nothing else** — no pro
 
 ---
 
-`pr-review` · reviewed `<base>..<HEAD>`<· last reviewed `<last_sha>` — incremental only>
+`pr-review` · reviewed `<base>..<HEAD>` · skill `<digest>`<· last reviewed `<last_sha>` — incremental only>
 ```
 
 Rules:
@@ -1013,6 +1042,7 @@ Rules:
 - `🔄 Last iteration changes` rendered **flat** in incremental mode; shows ONLY this iter's verifications (`<last_sha>..<HEAD>`), never cumulative across older iterations. Audit trail for older iters lives in git history (commits + prior inline comment threads), not in the sticky
 - `Spec gap questions` always in nested `<details>` (collapsed) — verbose; secondary to actionable findings
 - `Checked & clean` always in nested `<details>` (collapsed) — one line per slug, no methodology narrative
+- `<digest>` identifies the instructions this run actually read. Run it in the directory this SKILL.md was read from: `cat SKILL.md security-reviewer-prompt.md staff-engineer-prompt.md sdet-prompt.md spec-auditor-prompt.md | git hash-object --stdin | cut -c1-12`. If it cannot be computed, write `unknown`; never copy one from an earlier sticky. `mode: local` prints it as `skill_digest`.
 
 ### Severity adjustments section
 

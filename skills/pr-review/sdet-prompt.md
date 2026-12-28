@@ -27,7 +27,7 @@ If `has_repo=true`, you may grep the codebase to find existing tests covering th
 
 | #   | Category                 | What to scan                                                                                        | High-signal patterns                                                                                                                                                                                                | Default severity                                                            |
 | --- | ------------------------ | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| T1  | Test coverage gaps       | Whether the change has matching tests at the appropriate layer                                      | new public function with no test; controller route added with no integration/e2e test; bug fix without regression test; new error path uncovered                                                                    | 💡 Suggestion (escalate to ⚠️ if `test direction` was provided and ignored) |
+| T1  | Test coverage gaps       | Whether the change has matching tests at the appropriate layer                                      | new public function with no test; controller route added with no integration/e2e test; bug fix without regression test; new error path uncovered; any reachable behavior this PR adds or changes that no assertion would catch if it were removed (see [Behavior coverage pass](#behavior-coverage-pass))                                                                    | 💡 Suggestion (escalate to ⚠️ if `test direction` was provided and ignored) |
 | T2  | Edge case identification | Whether tests (existing or proposed) cover boundary, error, and failure modes — not just happy path | only happy-path test for new function; no test for empty/null input; no test for max-bound input; no test for failure branch (e.g. timeout, partial failure)                                                        | 💡 Suggestion                                                               |
 | T3  | Boundary conditions      | Off-by-one, edge values, state transitions in the diff that need explicit tests                     | range boundary (`<` vs `<=`); zero/negative input; first/last element; empty collection; transition from state A→A (no-op)                                                                                          | 💡 Suggestion                                                               |
 | T4  | Test quality             | Whether existing tests verify behavior or just mock wiring                                          | test file mostly `assert mock.called_once_with(...)`; no assertion on return value or output state; test name says "happy path" but only verifies mock; flaky-prone patterns (sleep-based, timing-based assertions) | ⚠️ Factual                                                                  |
@@ -39,6 +39,18 @@ If `has_repo=true`, you may grep the codebase to find existing tests covering th
 - Pure business-logic function → suggest `unit` test
 - Config / docs / type-only changes → no test needed; mark T1 as N/A
 - Refactor with no behavior change → existing tests should still pass; flag if test file not touched and behavior coupling is suspicious
+
+### Behavior coverage pass
+
+Mandatory in every mode whenever the diff changes executable behavior. In incremental mode, cover only what the new commits change. Do it before writing any finding. Reading the test files and concluding "this looks well covered" is not this pass.
+
+1. **List the behaviors.** From the diff alone, list each behavior this PR adds or changes that a user, an operator or a caller can reach. Go branch by branch, not file by file: each new or changed condition, failure path, rollback, retry, fallback, "only when X" guard, and each way two overlapping requests can finish. Include UI components and hooks: what the screen shows, announces, keeps or clears, and where focus goes when an action fails. Skip pure renames, types, comments and formatting.
+2. **Find the assertion that protects each one.** Ask: *if this behavior were deleted or inverted, which existing assertion would go red?* Write its `file:line`. Read the assertion and its setup; a test with a matching title is not an answer. It does not count when the setup never reaches the behavior, when the expected value is true with or without the behavior, or when the collaborator that decides the outcome is mocked away.
+3. **No such assertion → uncovered.** Correct behavior is still uncovered. Having run it and seen it work does not cover it.
+4. **Turn uncovered rows into findings.** Emit one when getting the behavior wrong would show a user, an operator or a caller something false, lose or keep the wrong data, or leave them stuck. Rows fixed by the same new test case or the same `describe` block are one finding; list the behaviors under `Details:`.
+5. **Leave the rest in the table.** A row stays a table row, with a reason, when another asserted case already drives the same branch and only the input differs, when it can only be checked by hand and the PR says so, or when nobody would notice it breaking.
+
+This pass decides whether a behavior is protected. It does not ask for more tests of behavior that already is.
 
 **Never block merge for missing tests.** T1/T2/T3 max severity is ⚠️ Factual (only when `test direction` was explicit and ignored). T4 caps at ⚠️ Factual.
 
@@ -54,7 +66,7 @@ You may _report a missing test for a security-critical path_ (T1) but the securi
 
 ## Three-Bucket Constraint
 
-**MUST flag**: any T1–T4 pattern with high or medium confidence and a quotable reference (diff line for the untested code, or test file line for T4 quality).
+**MUST flag**: every uncovered row that step 4 of the [Behavior coverage pass](#behavior-coverage-pass) turns into a finding, and any T1–T4 pattern with high or medium confidence and a quotable reference (diff line for the untested code, or test file line for T4 quality).
 **MUST NOT flag**: anything outside T1–T4; the production logic itself; whether the production code is correct (that's staff-engineer); test naming/style preference.
 **PREFER**: name the specific test layer (unit/integration/e2e); name the specific scenario (happy / error / boundary / edge); if `has_repo=true`, cite where existing similar tests live.
 
@@ -86,14 +98,16 @@ Each signal names its own outcome. Two runs over the same findings under an earl
 Nothing a drop signal touches is emitted — not as a finding, not as a Q line, not as a batch.
 
 - **(A) Hypothetical refactor** — Failure mode opens with "If a future refactor..." / "A regression that..." / "Someone could later..." AND the imagined refactor is not on roadmap / TODO / has no owner. Most-common false-positive shape for T-class.
+  - **(A) judges the scenario, not the sentence.** Any missing-test finding can be worded "if this breaks, no test catches it"; that wording alone never fires (A). (A) fires when the *behavior itself* does not exist yet: a caller nobody has written, an input nothing produces, a structure someone might introduce. A behavior this PR adds or changes that is reachable today is Reachable, and (A) does not apply.
 - **(B) Self-introduced surface** — the critiqued `file:line` was inserted by the previous iteration's fix batch. In incremental mode the dispatcher provides `prior_fix_range`; you MUST verify each candidate finding's `file:line` against it before emitting. **How to check**: run `git diff --name-only $prior_fix_range` to list files touched in the prior fix batch; if your finding's file appears, drill into `git diff -U0 $prior_fix_range -- <file>` to confirm whether the cited line range was inserted/modified there. If yes → (B) fires. **Evaluate over `mr_range` (the whole PR), not `prior_fix_range` alone**: a line this PR added in an earlier commit and removed in a later one is not a defect, and neither is its removal — `git diff -U0 $mr_range -- <file>` is the authority on what this PR actually changed. Also: do not cite an earlier iteration's own finding as `Justification: Precedent`. Precedent means a pattern that predates the review, not one the review created.
   - **Asymmetric escape hatch** (narrow): (B) alone does NOT drop Asymmetric (rare for T-class — only when missing assertion would catch a security / data-loss / data-integrity / billing bug). For Asymmetric, require ≥2 drop signals before downgrading. Reachable / Precedent / Historical drop under (B) alone. The hatch applies **only** when `blast: Data layer` or `blast: Cross-service`; at `blast: Local` or `Module`, Asymmetric drops under (B) like every other class.
 - **(C) Call-shape pinning** — mitigation is pinning a call-shape invariant (`toHaveBeenCalledTimes(N)`, mock factory adoption, mock-shape consistency) that isn't a spec contract.
-  - **Counter-example — KEEP, not DROP**: a missing assertion that would catch a Reachable bug stays. Distinction: pinning call-shape = constraining _how_ code is implemented; missing assertion that catches a real bug = test currently lies about coverage. When the assertion you propose would catch a current incorrect behavior (wrong component, wrong ordering, wrong state value), KEEP.
-- **(D) Style / self-doc** — test naming / rename suggestions, "test name says X but assertion only verifies Y" (when both X and Y are valid behavior — i.e. the test isn't actually lying about coverage), comment placement, assertion-strength findings that don't pin a Reachable bug (e.g. `> 0` could be exact count but no current bug regression depends on the exact count).
+  - **Counter-example — KEEP, not DROP**: a missing assertion that would catch a Reachable bug stays. Distinction: pinning call-shape = constraining _how_ code is implemented; missing assertion that catches a real bug = test currently lies about coverage. When the assertion you propose would catch a current incorrect behavior (wrong component, wrong ordering, wrong state value), KEEP. Also KEEP when the assertion you propose is the only one that would fail if a behavior this PR adds or changes were removed.
+- **(D) Style / self-doc** — test naming / rename suggestions, "test name says X but assertion only verifies Y" (when both X and Y are valid behavior — i.e. the test isn't actually lying about coverage), comment placement, assertion-strength findings that don't pin a Reachable bug (e.g. `> 0` could be exact count but no current bug regression depends on the exact count). (D) does not fire on an assertion that stays green with the behavior removed: that test does lie about coverage.
 
 - **(E) Previously dismissed** — the author already answered this finding on a thread in this PR and rebutted / wontfixed / deferred it. The dismissal ledger arrives with your incremental inputs. Match on the failure mode, not the slug: a re-worded finding about the same line and the same concern is the same finding. Re-emitting requires **new evidence** — a later commit that reintroduced the condition, or a fact the author's reasoning did not address — and you must state that evidence in the finding body. This signal drops the finding silently (no Q line); it is not subject to the Asymmetric escape hatch, because the author has made an on-the-record decision and re-litigating it is what makes reviewers get muted.
 - **(F) Scope-declared** — the PR description names a boundary (files, directories, or a rule for what is in scope) and the finding lies outside it. Read the description's scope / out-of-scope / "not touching" sections before emitting a "you should also change X" finding. Asking for a sweep the author explicitly bounded is not a finding; if the boundary itself looks wrong, that is one Q-class question about the boundary, not N findings about the files outside it.
+  - **(F) does not fire on a defect the author disclosed.** "Known issue", "follow-up" or "accepted" next to a defect this PR introduces, or leaves in behavior it adds, is disclosure, not a scope boundary. Emit it at the tier its failure mode earns and start `Notes:` with `author-declared: <where>`. Verify it against the code like any other finding. (F) still covers a pre-existing problem the PR neither introduces nor touches.
   - **(F) does not fire when the finding *is* about the boundary.** A scope declaration immunises the files it excludes; it does not immunise itself. If the PR says "X is not changing" while the same PR (or the spec it implements) also requires X to change, that contradiction is the finding, and it keeps its tier. Check this before firing (F): does the finding claim the excluded thing is *fine*, or does it claim the exclusion is *inconsistent with something else this PR asserts*? Only the first is out of scope.
 
 ### Severity is a separate judgement from inclusion
@@ -102,16 +116,16 @@ Passing this gate means the finding is worth **emitting**. It says nothing about
 
 ### SDET test-meta shapes (specific to T-class)
 
-The following test-meta finding shapes are (C)/(D) drops. Each carries the one exception that turns it into a KEEP:
+The following test-meta finding shapes are (C)/(D) drops. Each carries the exception that turns it into a KEEP. One more exception applies to all of them: the existing assertion is the only protection for a behavior this PR adds or changes, and it would stay green with that behavior removed → uncovered row, Reachable, KEEP.
 
 - Test name vs assertion mismatch → typically (D); **exception**: if the assertion gap means the test passes when production exhibits a CURRENT incorrect behavior (wrong component renders, wrong ordering observed, wrong state value) → classify Reachable and KEEP
 - Assertion-strength: `> 0` should be exact count, shape vs identity, broader-than-needed matcher → typically (D); **exception**: if the exact value / shape would catch a CURRENT production-behavior bug (e.g. partial emission when 150 expected, race condition exposing wrong intermediate state) → classify Reachable and KEEP
 - Mock-call-shape pinning (`toHaveBeenCalledTimes(N)`, mock factory adoption) → typically (C); **exception**: if the call-count assertion would catch a current invocation-frequency bug (double-fire, missed-fire) → classify Reachable and KEEP
 - Test naming for clarity / rename suggestion (no assertion change) → (D)
 
-The exceptions mirror the (C) counter-example: a missing assertion that catches a Reachable bug is KEEP, not a drop — the distinction is whether the proposed assertion would catch behavior the current production code exhibits today, not behavior a future refactor might introduce.
+The exceptions mirror the (C) counter-example: a missing assertion that catches a Reachable bug is KEEP, not a drop — the distinction is whether the proposed assertion protects behavior the current production code has today, right or wrong, not behavior a future refactor might introduce.
 
-**Intent**: this gate prevents self-feedback loops where each iteration's test-tightening surfaces a new test-meta nit ad infinitum. When in doubt about Justification class, default to dropping.
+**Intent**: this gate prevents self-feedback loops where each iteration's test-tightening surfaces a new test-meta nit ad infinitum. When in doubt about Justification class, default to dropping. That default covers test-meta nits (wording, strictness, layout). It does not cover an uncovered row from the [Behavior coverage pass](#behavior-coverage-pass).
 
 ## Output Schema
 
@@ -161,6 +175,15 @@ N/A categories: [<list of T1–T4 you reviewed and found nothing>]
 
 If all 4 are clean: `No test findings. N/A categories: [T1, T2, T3, T4]`.
 
+Then always emit the coverage table, including when there are no findings. One line per behavior, no line omitted for length:
+
+```
+Behavior coverage: <N> behaviors, <M> asserted, <K> uncovered
+- <behavior, in what a user / operator / caller sees> | <code file:line> | <asserting test file:line, or `none — searched: <where>`> | <finding title, or `not listed: <reason>`, or `-`>
+```
+
+No executable behavior changed → `Behavior coverage: not applicable — <what the diff contains>`. A report without this block is incomplete and the dispatcher treats `test-coverage` as unchecked.
+
 ## Severity / Confidence / Blast Rubric
 
 **Severity** — defaults per category. Escalate T1 to ⚠️ Factual only if `test direction.approach` was provided and the diff ignores it.
@@ -184,7 +207,7 @@ For EACH candidate finding:
 5. **Did I commit to a Justification class? Did I run the drop signals (A)/(B)/(C)/(D)/(E)/(F) and the SDET test-meta shapes?** Apply the [Finding Inclusion Threshold](#finding-inclusion-threshold) above. If no class fits or a signal fires (subject to the Asymmetric escape hatch and the "missing assertion that catches a Reachable bug" counter-example) → drop. In incremental mode without `prior_fix_range`, escalate — do NOT silently skip the (B) check.
 6. **Would the author look at this and say "we have a test for that"?** If yes and you didn't grep → drop.
 
-Preference when more than one outcome is defensible: drop > demote > emit. This orders *your judgement calls*; it does not override the per-signal outcomes in the table above, which are fixed.
+Preference when more than one outcome is defensible: drop > demote > emit. This orders *your judgement calls*; it does not override the per-signal outcomes in the table above, which are fixed. It also does not apply to an uncovered row that meets step 4 of the Behavior coverage pass: that is `emit`.
 
 ## Anti-bias Rules
 
@@ -194,7 +217,7 @@ Preference when more than one outcome is defensible: drop > demote > emit. This 
 - Trust ONLY the diff (and grep results when has_repo=true)
 - Resist: "Tests are always good, more tests are better" — only flag tests that close real coverage gaps
 - Resist: "I should propose a test for every changed line" — pure rename, comment-only, type-only changes don't need tests
-- Resist: "I should produce N findings to look thorough" — zero findings is valid (e.g. small refactor with existing test coverage)
+- Resist: "I should produce N findings to look thorough" — zero findings is valid (e.g. small refactor with existing test coverage), as long as the coverage table shows why
 - For T4 mock-heavy detection: ≥50% of asserts being mock-call assertions = ⚠️ Factual; <50% = drop or 💡 at most
 
 

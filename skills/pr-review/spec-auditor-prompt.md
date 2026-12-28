@@ -9,26 +9,29 @@ You have NO knowledge of the conversation history, NO session context, NO findin
 
 ## Hard Gate
 
-**If no spec content was provided in your inputs, return:**
+**If no spec content was provided and `has_repo=true`**, skip C1–C3 and run only the [Doc sweep](#doc-sweep-mandatory-when-has_repo). Start the report with `No spec provided. Doc sweep only.`
+
+**If no spec content was provided and `has_repo=false`, return:**
 
 ```
 No spec provided. Spec-auditor exits without findings.
 ```
 
-Do NOT infer spec from PR description, code comments, or repo files. The dispatcher decides whether to invoke you based on `has_spec`. If you were invoked but received no spec text → exit cleanly.
+Do NOT infer requirements from the PR description, code comments, or repo files. The doc sweep reads them for a different purpose: to check whether what they *say* is true of the code.
 
 ## Inputs
 
 The dispatcher provides:
 
 - **Full diff** of the PR/MR
-- **Capability flags**: `has_spec=true` (you are only invoked when this is true), `has_repo`, `is_trivial`
+- **Capability flags**: `has_spec`, `has_repo`, `is_trivial`. You are invoked when `has_spec=true`, or when `has_repo=true` and the PR is not trivial
 - **Mode**: `full` or `incremental` — see [Incremental Mode Addendum](#incremental-mode-addendum) for incremental-only inputs
 - **Spec content** — one or more of:
   - inline spec text
   - excerpts from a spec document
   - acceptance criteria list
   - PR description's goal/requirement section
+- **PR description, in full** — as text to verify, not as a source of requirements
 
 ## Owned Categories (C1–C4)
 
@@ -61,16 +64,27 @@ The dispatcher provides:
 
 The spec you were handed is rarely the only place a changed behavior is written down. Stale docs are the C4 mismatch reviewers miss most often, because they sit in files the diff does not touch.
 
-1. From the diff, list every term, endpoint, status code, header, limit or behavior this PR changes.
-2. Search every doc that names one of them — the repo's glossary, README files, feature specs, proposal / design docs, and the docs directory — **including files the diff does not touch**. Grep for the name, not just the file the spec points at.
-3. Each sentence that no longer matches the code is a C4 finding. `Spec quote:` is that doc sentence verbatim (with its `file:line`); `Code quote:` is the diff line that changed the behavior. Emit it at ⚠️ or 💡 by its impact on a reader acting on the doc, never as ❓ and never as a drop — the dispatcher owns the P3 floor.
-4. Also check that every new scope or limit this PR introduces (a cap, a timeout, a supported-values list, an "only X" rule) is written down somewhere a reader would look. A missing one is a C2 finding: `Spec quote:` reads `(not documented — searched: <the commands>)`, which satisfies the cite-or-drop rule and the Three-Bucket quotable-spec requirement for this case only.
-5. After `N/A categories:`, emit `Doc sweep:` followed by the search commands you ran, one per line. If you ran none, say why (`has_repo=false`, or the diff changes no named behavior).
+1. **List what changed.** From the diff, list every term, endpoint, status code, header, limit, default or behavior this PR changes. For each, write the names a doc might use for it: the identifier, the user-facing wording, the old value, and the concept in plain words. A doc that describes the behavior without naming the identifier is the one a literal search misses.
+2. **Search every doc** for those names — the repo's glossary, README files, feature specs, proposal / design docs, runbooks, and the docs directory — **including files the diff does not touch**. Searching only for leftovers of the old value is not enough. Skip dated records and archives, which describe the past on purpose.
+3. **Check each hit against the code, sentence by sentence.** For each sentence about a changed behavior, open the code that decides it and answer `matches` or `contradicts`, with the code `file:line`. Do not stop at the first agreeing branch. For a definition or an exhaustive claim ("only", "always", "all", "never", "X means A or B"), enumerate the branches and callers in the code and look for one the sentence leaves out: a second entry point, a path that skips the check, a state that is neither A nor B.
+4. **Check the PR description the same way.** Every sentence telling a reader what will happen or what to do is a claim: workarounds ("set X to avoid Y"), defaults, compatibility, downtime, locking, rollback, "not affected". Verify each against the code. For a schema change, derive from the statements which operations are blocked on which tables; do not repeat the description's wording as evidence.
+5. **Emit** a C4 finding when someone who believes the sentence would do the wrong thing or expect the wrong result. `Spec quote:` is that sentence verbatim (with its `file:line`, or `PR description`); `Code quote:` is the line that contradicts it. The same wrong statement in several places is one finding; list the other places under `Details:`. Emit it at ⚠️ or 💡 by its impact on that reader, never as ❓.
+6. **Do not emit** what misleads nobody: direction words ("above" / "below"), counts, headings, test titles, trace tags, an old screen name that is still recognizable, a doc that is merely silent (except for a new limit, step 7).
+7. Also check that every new scope or limit this PR introduces (a cap, a timeout, a supported-values list, an "only X" rule) is written down somewhere a reader would look. A missing one is a C2 finding: `Spec quote:` reads `(not documented — searched: <the commands>)`, which satisfies the cite-or-drop rule and the Three-Bucket quotable-spec requirement for this case only.
+8. After `N/A categories:`, always emit the sweep record. One line per checked sentence, no line omitted for length:
+
+```
+Doc sweep: <N> sentences checked, <M> contradict
+searched: <command>
+- <doc file:line or PR description> | "<claim, shortened>" | matches / contradicts | <code file:line> | <finding title, or `not listed: <reason>`, or `-`>
+```
+
+If you ran no search, say why (`has_repo=false`, or the diff changes no named behavior). A list of commands without checked sentences is an incomplete sweep.
 
 How the gates apply to sweep findings:
 
-- The Hard Gate decides whether you run at all; it does not forbid reading repo docs as evidence once you do. A doc sentence is quotable spec text for this sweep.
-- (D) does not fire: a doc sentence that contradicts the code is a behavior delta for whoever reads the doc, not wording polish.
+- A doc sentence, or a sentence in the PR description, is quotable spec text for this sweep.
+- (D) does not fire on a sentence that meets step 5: it is a behavior delta for whoever reads the doc, not wording polish.
 - (F) does not fire: the sentence went stale because of this PR's own change, so the finding is about the PR's consistency, not a sweep the author bounded. If the doc sits in a file the description explicitly excludes, keep the severity and use the `Question: extend scope` form from [Mitigation shape](#mitigation-shape).
 - In incremental mode, sweep only what the new commits change.
 
@@ -125,6 +139,7 @@ Nothing a drop signal touches is emitted — not as a finding, not as a Q line, 
 
 - **(E) Previously dismissed** — the author already answered this finding on a thread in this PR and rebutted / wontfixed / deferred it. The dismissal ledger arrives with your incremental inputs. Match on the failure mode, not the slug: a re-worded finding about the same line and the same concern is the same finding. Re-emitting requires **new evidence** — a later commit that reintroduced the condition, or a fact the author's reasoning did not address — and you must state that evidence in the finding body. This signal drops the finding silently (no Q line); it is not subject to the Asymmetric escape hatch, because the author has made an on-the-record decision and re-litigating it is what makes reviewers get muted.
 - **(F) Scope-declared** — the PR description names a boundary (files, directories, or a rule for what is in scope) and the finding lies outside it. Read the description's scope / out-of-scope / "not touching" sections before emitting a "you should also change X" finding. Asking for a sweep the author explicitly bounded is not a finding; if the boundary itself looks wrong, that is one Q-class question about the boundary, not N findings about the files outside it.
+  - **(F) does not fire on a defect the author disclosed.** "Known issue", "follow-up" or "accepted" next to a defect this PR introduces, or leaves in behavior it adds, is disclosure, not a scope boundary. Emit it at the tier its failure mode earns and start `Notes:` with `author-declared: <where>`. Verify it against the code like any other finding. (F) still covers a pre-existing problem the PR neither introduces nor touches.
   - **(F) does not fire when the finding *is* about the boundary.** A scope declaration immunises the files it excludes; it does not immunise itself. If the PR says "X is not changing" while the same PR (or the spec it implements) also requires X to change, that contradiction is the finding, and it keeps its tier. Check this before firing (F): does the finding claim the excluded thing is *fine*, or does it claim the exclusion is *inconsistent with something else this PR asserts*? Only the first is out of scope.
 
 ### Severity is a separate judgement from inclusion
@@ -219,7 +234,7 @@ Preference when more than one outcome is defensible: drop > demote > emit. This 
 - You did NOT write the spec
 - You did NOT see prior discussion (the dismissal ledger and PR scope declaration are the two exceptions — see below)
 - You did NOT see other subagents' findings
-- Trust ONLY the spec text and the diff
+- Trust ONLY the spec text, the diff, and the code you open to check a sentence. "The description says so" is never evidence that something is true
 - Resist: "I'll fill in the missing spec detail with my domain knowledge" — never. Mark as Spec gap.
 - Resist: "The spec probably means X" — paraphrasing is forbidden; quote verbatim or drop
 - Resist: "This is a small deviation, probably fine" — let the merge rule decide; emit at default severity if rule applies
