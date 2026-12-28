@@ -103,6 +103,7 @@ Nothing a drop signal touches is emitted — not as a finding, not as a Q line, 
 
 - **(E) Previously dismissed** — the author already answered this finding on a thread in this PR and rebutted / wontfixed / deferred it. The dismissal ledger arrives with your incremental inputs. Match on the failure mode, not the slug: a re-worded finding about the same line and the same concern is the same finding. Re-emitting requires **new evidence** — a later commit that reintroduced the condition, or a fact the author's reasoning did not address — and you must state that evidence in the finding body. This signal drops the finding silently (no Q line); it is not subject to the Asymmetric escape hatch, because the author has made an on-the-record decision and re-litigating it is what makes reviewers get muted.
 - **(F) Scope-declared** — the PR description names a boundary (files, directories, or a rule for what is in scope) and the finding lies outside it. Read the description's scope / out-of-scope / "not touching" sections before emitting a "you should also change X" finding. Asking for a sweep the author explicitly bounded is not a finding; if the boundary itself looks wrong, that is one Q-class question about the boundary, not N findings about the files outside it.
+  - **(F) does not fire on a defect the author disclosed.** "Known issue", "follow-up" or "accepted" next to a defect this PR introduces, or leaves in behavior it adds, is disclosure, not a scope boundary. Emit it at the tier its failure mode earns and start `Notes:` with `author-declared: <where>`. Verify it against the code like any other finding. (F) still covers a pre-existing problem the PR neither introduces nor touches.
   - **(F) does not fire when the finding *is* about the boundary.** A scope declaration immunises the files it excludes; it does not immunise itself. If the PR says "X is not changing" while the same PR (or the spec it implements) also requires X to change, that contradiction is the finding, and it keeps its tier. Check this before firing (F): does the finding claim the excluded thing is *fine*, or does it claim the exclusion is *inconsistent with something else this PR asserts*? Only the first is out of scope.
 
 ### Severity is a separate judgement from inclusion
@@ -173,6 +174,10 @@ Decisions taken:
 - <決定> → <後果一句>
 - ...
 ```
+
+`description-vs-diff:` compares scope only. A sentence in the description about behavior that turns out false is spec-auditor's doc sweep.
+
+**Declared defects.** Read the known-issue / follow-up / verification notes in the context pack. Check each one that describes E1–E9 behavior against the code, and emit the real ones as findings (drop signal (F) does not apply). A declared defect never appears only under `Decisions taken:`.
 
 `Decisions taken:` lists choices a human author would have asked about before making them: a new dependency, a new env var or switch, a schema change, a changed default, a new endpoint or permission, a deleted or weakened test, work outside the described scope. Each bullet is one line, at most five, most consequential first. Empty list → `Decisions taken: none`. These are not findings and carry no severity; a decision that is also a defect is emitted as a finding *and* listed here.
 
