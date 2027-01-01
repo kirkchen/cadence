@@ -79,7 +79,7 @@ Publishing happens in the main session (post-merge) — not in subagents.
 2. Compute [Capability Flags](#capability-flags).
 3. [Context Hydration](#context-hydration), including [Reply harvesting](#reply-harvesting) in incremental mode.
 4. [Dispatch](#dispatch) in parallel: security-reviewer and sdet always; staff-engineer unless `is_trivial`; spec-auditor and rebuttal-assessor when their conditions hold.
-5. [Report completeness check](#report-completeness-check).
+5. [Report completeness check](#report-completeness-check), for the roles that were dispatched.
 6. [Dedup](#dedup-between-subagent-findings) → [Severity Merge Rule](#severity-merge-rule-deterministic-precedence). `mode: local` emits the findings JSON and stops here.
 7. [Volume caps](#volume-caps-applied-after-merge--dedup-before-publish) → build the sticky and inline payloads. `dry-run` prints them and stops here.
 8. [Publishing](#publishing), through the reconciled sticky and the final commit status.
@@ -294,12 +294,15 @@ Use when the caller is **another skill or supervisor session** that needs unbias
 
 ### Caller responsibilities (incremental local mode)
 
-The sticky normally carries prior findings between iterations. In local mode the caller owns that state and must pass to pr-review on each invocation:
+The sticky normally carries prior findings between iterations. In local mode the caller owns that state and must pass to pr-review on each invocation that has new commits to review:
 
 - `prior_findings`: array of objects with `{id, slug, file, line, category, severity, justification, summary}` — same shape as findings JSON output (see below)
 - `prior_fix_range`: `<first-fix-sha>^..<last-fix-sha>` — the commits that addressed iter (N-1) findings, used by the threshold's drop signal (B)
 
-If `last_sha` is set but `prior_findings` is missing → ESCALATE to caller; do not fabricate.
+Check in this order:
+
+1. `last_sha` equals HEAD → return the `NOOP` JSON. Nothing is reviewed, so `prior_findings` and `prior_fix_range` are not needed.
+2. Otherwise, `last_sha` is set but `prior_findings` is missing → ESCALATE to caller; do not fabricate.
 
 ### Output
 
@@ -365,7 +368,7 @@ Skip Publishing. Skip sticky/inline markdown construction. Emit one JSON documen
   "checked_and_clean": [
     { "slug": "...", "evidence": "one-line" }
   ],
-  "working_tables": { "behavior_coverage": "<sdet's block, or null>", "doc_sweep": "<spec-auditor's block, or null>" }
+  "working_tables": { "behavior_coverage": null | "<sdet's block>", "doc_sweep": null | "<spec-auditor's block>" }
 }
 ```
 
@@ -375,7 +378,7 @@ Skip Publishing. Skip sticky/inline markdown construction. Emit one JSON documen
 
 `ui_changed` is `null` unless `touches_ui`; it is the local-mode form of the sticky's visual-check line and, like it, affects no status.
 
-`working_tables` carries the audit tables from the [Report completeness check](#report-completeness-check) as strings, so the caller can audit the run. Nothing is printed before or after the JSON document.
+`working_tables` carries the audit tables from the [Report completeness check](#report-completeness-check) as strings, so the caller can audit the run. A value is `null` when that table was not produced, for example `doc_sweep` when spec-auditor was legitimately skipped. Nothing is printed before or after the JSON document.
 
 ### What local mode keeps from default mode
 
@@ -392,7 +395,7 @@ Skip Publishing. Skip sticky/inline markdown construction. Emit one JSON documen
 - Inline comment markdown / inline-endpoint call (`gh` review or `glab` discussions)
 - Sticky discovery via `gh` / `glab`
 - last_sha derivation from sticky body (caller passes it)
-- The console noop message (if the caller passes `last_sha` equal to HEAD, skip dispatch and return the JSON with `findings: []` and `status: "NOOP"`; to force a re-review, omit `last_sha`)
+- The console noop message (if the caller passes `last_sha` equal to HEAD, skip dispatch and return the JSON, with or without prior findings passed in, and with `findings: []` and `status: "NOOP"`; to force a re-review, omit `last_sha`)
 
 ## Capability Flags
 
@@ -603,11 +606,11 @@ Rules that hold on every host:
 
 ### Report completeness check
 
-Before Dedup, confirm that sdet returned a `Behavior coverage:` block and spec-auditor a `Doc sweep:` block with checked sentences. If one is missing, ask that subagent once for the missing block (start it again when the host cannot resume it). If it is still missing, render the header as `⚠️ Partial — <subagent> returned no <block>` and do not list `test-coverage` / `doc-drift` under `Checked & clean`.
+Before Dedup, check the blocks that apply to this run: sdet's `Behavior coverage:` block, and, when spec-auditor was dispatched and `has_repo`, its `Doc sweep:` block with checked sentences. A role whose [dispatch condition](#dispatch) was not met is a legitimate skip: do not dispatch it to get the block, do not count it as a failure, and do not list its category under `Checked & clean`. If an applicable block is missing, ask that subagent once for the missing block (start it again when the host cannot resume it). If it is still missing, render the header as `⚠️ Partial — <subagent> returned no <block>` and do not list `test-coverage` / `doc-drift` under `Checked & clean`.
 
 `test-coverage` may appear under `Checked & clean` only when the coverage table has no uncovered row that became a finding, and its evidence is the count line (`14 behaviors, 14 asserted`). "Each file has tests" is not evidence.
 
-Every row marked `uncovered` or `contradicts` ends as a finding or as `not listed: <reason>`. The tables themselves are working material: do not publish them. In `dry-run`, print them after the output so the caller can audit the run. In `mode: local`, put them in the `working_tables` field of the JSON.
+Every row marked `uncovered` or `contradicts` ends as a finding or as `not listed: <reason>`. The tables themselves are working material: do not publish them. In `dry-run`, print them after the output so the caller can audit the run. In `mode: local`, put them in the `working_tables` field of the JSON; a table that does not apply is JSON `null`.
 
 ### Incremental-mode subagent additions
 
