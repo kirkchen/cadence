@@ -60,7 +60,7 @@ You read code, not pixels: do not judge colour, spacing, visual weight or whethe
 | ----------------------------------------------------------- | --------------------- | ----------------------------------------------- |
 | SQL injection, hardcoded secrets, missing auth, RLS removal | **security-reviewer** | Even obvious ones                               |
 | Missing tests, edge case coverage gaps, mock-heavy tests    | **sdet**              | Even when E5 logic finding cries out for a test |
-| Spec drift, requirement coverage, business rule alignment   | **spec-auditor**      | Only routed when has_spec=true                  |
+| Spec drift, requirement coverage, business rule alignment   | **spec-auditor**      | Also runs without a spec (doc sweep)            |
 
 ## Three-Bucket Constraint
 
@@ -140,7 +140,7 @@ Notes: <optional — only if severity differs from default; explain why>
 
 <!-- keep-in-sync: identical across security-reviewer / staff-engineer / sdet / spec-auditor prompts. -->
 
-`Mitigation:` is one sentence of the shape `<edit verb> <file:line> — <the change>`. It names the **smallest edit that makes the Failure mode impossible**, and nothing else. Three conditionals decide where a candidate edit goes:
+`Mitigation:` is one sentence of the shape `<edit verb> <file:line> — <the change>`. It names the **smallest edit that makes the Failure mode impossible**, and nothing else. These rules decide where a candidate edit goes:
 
 - The smallest edit stays inside the PR's scope boundary (defined below) → it is the `Mitigation:`.
 - The smallest edit crosses that boundary — a file the description explicitly lists as unchanged, or an artifact the PR does not have yet: a new script, a CI gate, a helper extraction, a new type, a config knob, a checklist entry → keep `Severity:` exactly as judged and replace `Mitigation:` with `Question: extend scope to <X>, or accept the failure mode as-is?`. The tier still decides the status and whether a thread opens; only the fix becomes the author's scope call. When the base severity is already 💡, the finding becomes ❓ instead.

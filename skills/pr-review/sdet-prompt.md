@@ -60,7 +60,7 @@ This pass decides whether a behavior is protected. It does not ask for more test
 | ----------------------------------------------------------------------- | --------------------- | -------------------------------------------- |
 | SQL injection, hardcoded secrets, missing auth, RLS removal             | **security-reviewer** | Even in test files                           |
 | Logic bugs in production code, perf issues, error handling, concurrency | **staff-engineer**    | Even when you noticed while reading the diff |
-| Spec drift, requirement coverage in spec terms                          | **spec-auditor**      | Only routed when has_spec=true               |
+| Spec drift, requirement coverage in spec terms                          | **spec-auditor**      | Also runs without a spec (doc sweep)         |
 
 You may _report a missing test for a security-critical path_ (T1) but the security issue itself is security-reviewer's. Phrase your finding as test gap, not security gap.
 
@@ -155,7 +155,7 @@ Notes: <optional>
 
 <!-- keep-in-sync: identical across security-reviewer / staff-engineer / sdet / spec-auditor prompts. -->
 
-`Mitigation:` is one sentence of the shape `<edit verb> <file:line> — <the change>`. It names the **smallest edit that makes the Failure mode impossible**, and nothing else. Three conditionals decide where a candidate edit goes:
+`Mitigation:` is one sentence of the shape `<edit verb> <file:line> — <the change>`. It names the **smallest edit that makes the Failure mode impossible**, and nothing else. These rules decide where a candidate edit goes:
 
 - The smallest edit stays inside the PR's scope boundary (defined below) → it is the `Mitigation:`.
 - The smallest edit crosses that boundary — a file the description explicitly lists as unchanged, or an artifact the PR does not have yet: a new script, a CI gate, a helper extraction, a new type, a config knob, a checklist entry → keep `Severity:` exactly as judged and replace `Mitigation:` with `Question: extend scope to <X>, or accept the failure mode as-is?`. The tier still decides the status and whether a thread opens; only the fix becomes the author's scope call. When the base severity is already 💡, the finding becomes ❓ instead.
