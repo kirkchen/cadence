@@ -258,7 +258,7 @@ TOTAL=$(jq '.findings | length' "$JSON_FILE")
 
 Fires when: `TOTAL >= 3` **and** semantic overlap with the previous iteration is zero **and** `IN_FIX` is at least half of `TOTAL`. Otherwise the loop continues — the findings are new work, not self-inflicted churn.
 
-> Note the asymmetry with drop signal (B) in pr-review, which discards findings on self-introduced surface. Here the same observation is a *stop* signal rather than a filter: self-review is allowed to fix what it broke, but not indefinitely, and not without telling you.
+> Note the asymmetry with drop signal (B) in pr-review, which discards critique of self-introduced surface (but not behavior that is broken now). Here the same observation is a *stop* signal rather than a filter: self-review is allowed to fix what it broke, but not indefinitely, and not without telling you.
 
 ### Step 3: Apply fixes per finding
 
