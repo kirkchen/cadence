@@ -10,7 +10,7 @@ Review a PR/MR diff by dispatching independent role-based subagents in parallel,
 <HARD-GATE>
 You MUST dispatch independent subagents — NEVER review the diff yourself in the main session. The main session accumulates context bias from prior conversation. Only an isolated subagent can deliver an unbiased finding.
 
-Dispatch in PARALLEL using a single message with multiple Agent tool calls, **every one of them with `run_in_background: false`**. Parallel means "one message, many calls" — it does NOT mean background. Nothing in this skill can be produced until every dispatched report is in hand, so there is no useful work to interleave; a turn that ends while a report is still outstanding throws that report away and publishes nothing.
+Dispatch in PARALLEL and BLOCKING: start every subagent in a single message, and produce nothing until all of them have reported. On Claude Code that is multiple `Agent` calls, **every one of them with `run_in_background: false`**. Codex, Kiro CLI and other hosts start and wait the way [Host mapping](#host-mapping) says. Parallel means "one message, many calls" — it does NOT mean background. Nothing in this skill can be produced until every dispatched report is in hand, so there is no useful work to interleave; a turn that ends while a report is still outstanding throws that report away and publishes nothing.
 
 If one subagent fails, proceed with the rest BUT surface the failure in the sticky comment header (never silent). If ALL fail, report failure — do NOT fall back to self-review.
 
@@ -40,8 +40,8 @@ Publishing happens in the main session (post-merge) — not in subagents.
 ## Red Flags — STOP if you catch yourself:
 
 - Reviewing any category yourself instead of dispatching
-- Dispatching subagents sequentially instead of in parallel
-- Dispatching without `run_in_background: false`, or ending a turn with any report still outstanding
+- Dispatching subagents sequentially on a host that can run them in parallel
+- On Claude Code, dispatching without `run_in_background: false`; on any host, ending a turn with any report still outstanding
 - Skipping a subagent because "the diff doesn't look like it has X"
 - Claiming review passed without reading subagent findings
 - Editing code during review (review reads, doesn't write)
@@ -417,7 +417,7 @@ Skip Publishing. Skip sticky/inline markdown construction. Emit one JSON documen
 
 ### What local mode keeps from default mode
 
-- HARD-GATE: still dispatch 4 parallel subagents with `run_in_background: false`; main session never reviews
+- HARD-GATE: still dispatch every applicable role in parallel and blocking (`run_in_background: false` on Claude Code, [Host mapping](#host-mapping) elsewhere); main session never reviews
 - Capability flags (has_spec, has_repo, is_trivial, touches_ui)
 - Finding Inclusion Threshold (Reachable / Precedent / Asymmetric / Historical + drop signals A/B/C/D)
 - Severity Merge Rule (4 steps + P-code mapping)
@@ -616,7 +616,7 @@ Each subagent receives:
   - **`mr_range`**: `<merge-base(target, HEAD)>..HEAD` — the whole PR's history. Drop signal (B) is evaluated against this, not against `prior_fix_range` alone: a line the PR added in commit 3 and removed in commit 9 is not a defect in the PR, and neither is the removal. `prior_fix_range` remains the narrower hint for *which* iteration introduced a surface; `mr_range` is what decides whether the surface is self-introduced at all.
 - NO conversation history, NO session context, NO prior subagent findings from this run. Repo rules inside the compact context pack are allowed because they come from durable project artifacts or explicit invocation inputs.
 
-**Blocking dispatch**: every Agent call in the dispatch message MUST set `run_in_background: false`. Do not leave this to judgement — the host's default is background, and its tool description actively discourages turning that off for the general case. This skill is the exception the general case does not cover: the dispatcher's entire remaining job (merge → emit → publish) consumes all N reports, so there is no work to interleave and nothing to publish early.
+**Blocking dispatch**: on Claude Code, every `Agent` call in the dispatch message MUST set `run_in_background: false`; other hosts block the way [Host mapping](#host-mapping) says. Do not leave this to judgement — Claude Code's default is background, and its tool description actively discourages turning that off for the general case. This skill is the exception the general case does not cover: the dispatcher's entire remaining job (merge → emit → publish) consumes all N reports, so there is no work to interleave and nothing to publish early.
 
 The failure this prevents is silent. With background dispatch the dispatcher gets woken per completion, narrates "waiting for the rest", and ends its turn; a non-interactive host (CI runner, ACP/SDK-driven worker, any headless session) treats that turn ending as the run ending, and every report still in flight is discarded. The PR gets no sticky, no inline comments, no failure notice — indistinguishable from "the review never triggered". Observed in production over 2026-08-11..08-17: same trigger, same skill, some runs published and some vanished, purely on whether the last subagent beat the dispatcher's turn end.
 
@@ -626,18 +626,21 @@ The failure this prevents is silent. With background dispatch the dispatcher get
 
 What to check and how to rate it is the same on every host. Only the mechanics differ:
 
-| Step | Claude Code | Kiro CLI | Any other host |
-| ---- | ----------- | -------- | -------------- |
-| Start a reviewer | `Agent` with `run_in_background: false` | `invoke_sub_agent` | the host's subagent tool, in its blocking form |
-| Start all of them | one message, one call per role | one turn, one call per role | together when the host allows it, otherwise one after another |
-| Hand over the role prompt | full text of the prompt file in the prompt | the prompt file in `contextFiles`, or its full text | full text |
-| Wait | the calls return the reports | do not write any output until every report has returned | same |
+| Step | Claude Code | Codex | Kiro CLI | Any other host |
+| ---- | ----------- | ----- | -------- | -------------- |
+| Start a reviewer | `Agent` with `run_in_background: false` | `spawn_agent` with `fork_turns: "none"`; the default copies this conversation into the subagent | `invoke_sub_agent` | the host's subagent tool, in its blocking form and without this conversation |
+| Start all of them | one message, one call per role | one call per role before the first wait; keep the agent ID each call returns | one turn, one call per role | together when the host allows it, otherwise one after another |
+| Hand over the role prompt | full text of the prompt file in the prompt | full text | full text, or the prompt file in `contextFiles` when the tool has that field | full text |
+| Wait | the calls return the reports | `wait_agent` until every recorded ID has reported or failed; a wait that times out is not a report, wait again | the calls return the reports; if they return early as background jobs, wait for every one | do not write any output until every report has returned |
+
+Tool names and fields change between versions. When your tool list differs from this table, use the tool that does the same step and keep the three properties: no conversation history, every role started, every report in hand before merging.
 
 Rules that hold on every host:
 
 - Never replace a role prompt with your own summary of it, and never merge two roles into one subagent.
 - Ask each subagent to return its complete report, tables included. A report cut for length is an incomplete report.
-- If a host cannot start subagents at all, report failure. Do not review in the main session.
+- If the host caps how many subagents run at once, start as many as fit and start each remaining role in its own new subagent as a slot frees up. Never reuse a finished reviewer for another role.
+- If a host cannot start subagents, or can only start them with this conversation attached, report failure. Do not review in the main session.
 
 ### Report completeness check
 
