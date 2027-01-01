@@ -274,8 +274,8 @@ Sticky discovery (use the platform's "Find sticky" endpoint from [Platform](#pla
 
 ```bash
 # GitHub
-gh api repos/$OWNER/$REPO/issues/$N/comments \
-  --jq '.[] | select(.body | contains("<!-- pr-review:sticky -->")) | {id, body}'
+gh api --paginate "repos/$OWNER/$REPO/issues/$N/comments?per_page=100" \
+  | jq -s 'add | [.[] | select(.body | contains("<!-- pr-review:sticky -->"))] | max_by(.id) // empty | {id, body}'
 # GitLab — pin host + assert auth first (see § glab auth), then --paginate + `jq -s add`
 # so an early sticky (kept at its original created_at by in-place edits) is still found once
 # the MR passes 100 notes — GitLab returns notes newest-first.
@@ -1221,6 +1221,9 @@ digraph publish {
   "Publish commit status" [shape=box];
   "Fill sticky URL in inline roots" [shape=box];
   "Post inline comments" [shape=box];
+  "Re-publish commit status" [shape=box];
+  "Both writes confirmed?" [shape=diamond];
+  "Report unconfirmed write to caller" [shape=doublecircle];
   "Done" [shape=doublecircle];
 
   "Findings merged" -> "Build sticky body";
@@ -1238,7 +1241,10 @@ digraph publish {
   "Fill sticky URL in inline roots" -> "Post inline comments";
   "Publish commit status" -> "Reconcile sticky";
   "Post inline comments" -> "Reconcile sticky";
-  "Reconcile sticky" -> "Done";
+  "Reconcile sticky" -> "Re-publish commit status";
+  "Re-publish commit status" -> "Both writes confirmed?";
+  "Both writes confirmed?" -> "Done" [label="yes"];
+  "Both writes confirmed?" -> "Report unconfirmed write to caller" [label="no, after one retry"];
 }
 ```
 
@@ -1265,6 +1271,13 @@ Single quotes and quoted heredocs (`<<'EOF'`) do not substitute, and neither doe
 
 A finding that fails 1 or 2 is a publishing defect, not a review finding. Fix the payload and repost, or drop it — never ship the mangled version. In a 215-finding sample this check would have caught 27 empty-Evidence posts (12%), including the highest-value finding in its MR.
 
+### Findings whose line is not in the diff
+
+An inline comment can only anchor to a line the diff shows, and GitHub rejects the whole batched review when one comment is out of range, so one bad anchor costs every other thread. Before building the inline payload, check each finding's path and line against the diff hunks. For one that is outside them (typically a stale sentence in a doc the PR does not touch):
+
+- Anchor it to the changed line that causes it (for a spec-auditor finding, the `Code quote:` line) and name the real location in `修法` / `Fix`.
+- When no changed line causes it, do not attempt a thread. List it in the sticky at its own tier as deliberately sticky-only. That is not a failed post and does not make the run PARTIAL.
+
 ### Reconcile step (mandatory, never skipped)
 
 The sticky must be posted before the inline comments because the inline roots carry its permalink. That ordering means the first write of the sticky is a **claim about what will be published**, not a record of what was. Close the gap with a second write:
@@ -1276,6 +1289,7 @@ The sticky must be posted before the inline comments because the inline roots ca
 
    The split is by **what this iteration attempted**, not by tier. Reading it as "P0–P2 come from threads" silently deletes exactly the P2s the caps just suppressed — the ones with the weakest confidence, which is a defensible thing to hold back from a thread and never a defensible thing to erase. Keep the attempted-inline list from the publish step and reconcile against that list, not against a tier range.
 3. PATCH / PUT the sticky again with the reconciled body.
+4. Re-publish the commit status from the reconciled sticky. **The run is complete only when this write and the reconciled sticky write have both succeeded.** The status posted before the inline comments was a prediction.
 
 Rules:
 
@@ -1283,11 +1297,25 @@ Rules:
 - What must never happen is the reverse: a finding **listed** in the sticky as having a thread, with no thread behind it. A reader who cannot find the thread has to prove a negative, and the sticky is the one artifact people actually read. So every row states which it is — posted (with link), deliberately sticky-only, or failed.
 - A row is never removed merely for lacking a thread. If reconciliation drops the deliberately-sticky-only population, an all-P3 review reconciles to `Open: none` and publishes `PASSED` over real findings — and a capped iteration quietly loses its overflow P2s the same way.
 - Conversely, never let the sticky read `Open: none` while an unaccepted P0/P1 thread is live. The status line is what a merge decision is made on; if it and the threads disagree, a real defect ships.
-- If step 1 or 3 fails, the sticky must say so (`⚠️ pr-review: PARTIAL — publish incomplete`) rather than keeping the optimistic first write.
+- If the outcome of an inline call cannot be established, the reconciled sticky says `⚠️ pr-review: PARTIAL — publish incomplete` rather than keeping the optimistic first write.
+
+**When a write fails.** Stop the normal sequence: never delete old stickies after an unconfirmed sticky write, and never send the planned status after a failed reconcile. A write is confirmed when the response carries the object's `id`. Retry once (the recipes below do this for steps 6 and 7); the reconciled sticky and the commit status are safe to send again. Never re-post inline threads in order to retry one of them. If it still fails:
+
+| What failed | What to do |
+| ----------- | ---------- |
+| First sticky write | Look the sticky up again before retrying, because a timed-out create may have succeeded. Still nothing → post no inline threads, publish the failure status without a `target_url`, and report |
+| Reconciled sticky | The sticky cannot announce its own failure. Skip step 7; instead publish the commit status as the failure token with description `PARTIAL — publish incomplete` |
+| Final commit status | The PR header still shows the earlier status. Rewrite the sticky heading and status marker to PARTIAL (`⚠️ pr-review: PARTIAL — publish incomplete`) |
+
+Then end the run by telling the caller which write is unconfirmed and the last state you confirmed on the PR (sticky heading, commit status, threads posted). Do not report the review as published, and do not describe a failed update as visible.
 
 ### Commands
 
-Pick endpoints by `$PLATFORM` (see [Platform](#platform)). The five steps are identical in shape; only the transport differs. `sticky.md` and its markers are byte-for-byte the same on both platforms:
+Pick endpoints by `$PLATFORM` (see [Platform](#platform)). The steps are identical in shape; only the transport differs.
+
+Run them as several tool calls, not one: you write `sticky.md` before step 3 and the inline payloads before step 5 (they need `STICKY_URL`), then rewrite `sticky.md` and the status values before steps 6 and 7. Shell variables do not survive from one call to the next, so print each value a later step needs (`PAYLOAD_DIR`, `STICKY_ID`, `STICKY_URL`, `HEAD`) and set it again at the top of the next block, together with `GITLAB_HOST` on GitLab. Delete the payload dir in step 8, not with an `EXIT` trap: the trap fires when the first call ends and takes the payloads with it.
+
+`sticky.md` and its markers are byte-for-byte the same on both platforms:
 
 ```
 <!-- pr-review:sticky -->
@@ -1296,7 +1324,7 @@ Pick endpoints by `$PLATFORM` (see [Platform](#platform)). The five steps are id
 <!-- pr-review:status=$STATUS_TOKEN -->
 ```
 
-`STATUS_STATE` (step 4): `success` for PASSED / PASSED_WITH_NOTES; the failure token for REVIEW_BEFORE_MERGE / BLOCKED / PARTIAL — **GitHub `failure`, GitLab `failed`**. `STATUS_DESCRIPTION` must stay short.
+`STATUS_STATE` (steps 4 and 7): `success` for PASSED / PASSED_WITH_NOTES; the failure token for REVIEW_BEFORE_MERGE / BLOCKED / PARTIAL — **GitHub `failure`, GitLab `failed`**. `STATUS_DESCRIPTION` must stay short.
 
 #### GitHub (`gh`)
 
@@ -1304,12 +1332,16 @@ Pick endpoints by `$PLATFORM` (see [Platform](#platform)). The five steps are id
 # 0. per-run payload dir — every file this run writes lives here. Two reviews running at
 #    once (different PRs, same checkout) otherwise share `sticky.md` / `inline-comments.json`
 #    in the working directory and cross-post each other's bodies.
-PAYLOAD_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pr-review-$OWNER-$REPO-$N-XXXXXX")
-trap 'rm -rf "$PAYLOAD_DIR"' EXIT
+PAYLOAD_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pr-review-$OWNER-$REPO-$N-XXXXXX"); echo "PAYLOAD_DIR=$PAYLOAD_DIR"
 
-# 1. find sticky id (may be empty)
-STICKY_ID=$(gh api repos/$OWNER/$REPO/issues/$N/comments \
-  --jq '.[] | select(.body | contains("<!-- pr-review:sticky -->")) | .id' | head -1)
+# 1. find sticky id (may be empty). GitHub returns comments oldest-first, 30 per page by
+#    default: paginate, and take the newest matching id as canonical. If the lookup prints
+#    an error, stop: an empty id then does not mean "no sticky", and step 3 would duplicate it.
+set -o pipefail
+STICKY_ID=$(gh api --paginate "repos/$OWNER/$REPO/issues/$N/comments?per_page=100" \
+  | jq -s 'add | [.[] | select(.body | contains("<!-- pr-review:sticky -->"))] | max_by(.id).id // empty') \
+  || { echo "STOP: sticky lookup failed"; exit 1; }
+echo "STICKY_ID=$STICKY_ID"
 
 # 2. build "$PAYLOAD_DIR/sticky.md" (markers above)
 
@@ -1321,9 +1353,11 @@ if [ -z "$STICKY_ID" ]; then
 else
   STICKY_JSON=$(gh api -X PATCH repos/$OWNER/$REPO/issues/comments/$STICKY_ID -F body=@"$PAYLOAD_DIR/sticky.md")
 fi
-STICKY_ID=$(printf '%s' "$STICKY_JSON" | jq -r '.id')
-STICKY_URL=$(printf '%s' "$STICKY_JSON" | jq -r '.html_url')
-[ -n "$STICKY_ID" ] && [ "$STICKY_ID" != "null" ] || { echo "STOP: sticky id not captured"; exit 1; }
+STICKY_ID=$(printf '%s' "$STICKY_JSON" | jq -r '.id // empty')
+STICKY_URL=$(printf '%s' "$STICKY_JSON" | jq -r '.html_url // empty')
+[ -n "$STICKY_ID" ] && [ -n "$STICKY_URL" ] \
+  || { echo "STOP: first sticky write not confirmed — see When a write fails"; exit 1; }
+echo "STICKY_ID=$STICKY_ID STICKY_URL=$STICKY_URL"
 
 # 4. PR-header-visible commit status
 gh api -X POST repos/$OWNER/$REPO/statuses/$HEAD \
@@ -1339,20 +1373,41 @@ if [ "$(jq 'length' "$PAYLOAD_DIR/inline-comments.json")" -gt 0 ]; then
   jq -n --arg body "pr-review iteration · $STATUS_DESCRIPTION · $STICKY_URL" \
         --slurpfile comments "$PAYLOAD_DIR/inline-comments.json" \
         '{event: "COMMENT", body: $body, comments: $comments[0]}' > "$PAYLOAD_DIR/review.json"
-  gh api -X POST repos/$OWNER/$REPO/pulls/$N/reviews --input "$PAYLOAD_DIR/review.json" && POSTED=1
+  gh api -X POST repos/$OWNER/$REPO/pulls/$N/reviews --input "$PAYLOAD_DIR/review.json" \
+    && echo "inline posted" || echo "inline FAILED"
 fi
 
 # 6. reconcile — rebuild sticky.md from the threads that actually posted, then PATCH again.
 #    Mandatory; see § Reconcile step. Pass the body as a FILE (never interpolated into a
 #    shell string — backticks in finding markdown are command substitution there).
-gh api -X PATCH repos/$OWNER/$REPO/issues/comments/$STICKY_ID -F body=@"$PAYLOAD_DIR/sticky.md"
+put_sticky() {
+  gh api -X PATCH repos/$OWNER/$REPO/issues/comments/$STICKY_ID \
+    -F body=@"$PAYLOAD_DIR/sticky.md" | jq -e '.id' >/dev/null
+}
+if put_sticky || put_sticky; then
+  echo "reconciled sticky ok"
+else
+  echo "reconciled sticky FAILED — publishing PARTIAL, skip step 7"
+  gh api -X POST repos/$OWNER/$REPO/statuses/$HEAD \
+    -f state="failure" -f context="pr-review" \
+    -f target_url="$STICKY_URL" -f description="PARTIAL — publish incomplete" \
+    | jq -e '.id' >/dev/null && echo "PARTIAL status ok" || echo "PARTIAL status FAILED"
+  exit 1
+fi
 
-# 7. re-publish the commit status from the reconciled sticky. Step 4 published the tier
+# 7. only after step 6 printed ok: re-publish the commit status from the reconciled sticky. Step 4 published the tier
 #    predicted before inline posting; if inline calls failed, that tier is now wrong and
 #    it is the thing merge decisions read.
-gh api -X POST repos/$OWNER/$REPO/statuses/$HEAD \
-  -f state="$STATUS_STATE" -f context="pr-review" \
-  -f target_url="$STICKY_URL" -f description="$STATUS_DESCRIPTION"
+post_status() {
+  gh api -X POST repos/$OWNER/$REPO/statuses/$HEAD \
+    -f state="$STATUS_STATE" -f context="pr-review" \
+    -f target_url="$STICKY_URL" -f description="$STATUS_DESCRIPTION" | jq -e '.id' >/dev/null
+}
+post_status || post_status && echo "final status ok" || echo "final status FAILED"
+
+# 8. only after 6 and 7 are both ok (otherwise see "When a write fails"): remove the payload
+#    dir, typing the path printed in step 0 rather than a variable. If the host refuses the
+#    removal, leave it; it is in the temp dir.
 ```
 
 #### GitLab (`glab`)
@@ -1366,33 +1421,42 @@ glab api user >/dev/null 2>&1 || { echo "glab not authed for $GITLAB_HOST — AB
 # 0b. MR web url + inline diff anchors ($PROJECT = url-encoded namespace/path, $IID = MR number)
 eval $(glab api "projects/$PROJECT/merge_requests/$IID" \
   | jq -r '"MR_URL=\(.web_url) BASE=\(.diff_refs.base_sha) START=\(.diff_refs.start_sha) HEAD=\(.diff_refs.head_sha)"')
+[ -n "$HEAD" ] && [ "$HEAD" != "null" ] || { echo "STOP: MR lookup failed"; exit 1; }
+echo "MR_URL=$MR_URL BASE=$BASE START=$START HEAD=$HEAD"   # later steps need these too
 
 # 0c. per-run payload dir — every payload this run writes lives here and nowhere else, so
 #     no iteration reads another's leftovers and no concurrent review shares a filename.
-PAYLOAD_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pr-review-$IID-XXXXXX")
-trap 'rm -rf "$PAYLOAD_DIR"' EXIT
+PAYLOAD_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pr-review-$IID-XXXXXX"); echo "PAYLOAD_DIR=$PAYLOAD_DIR"
 
 # 1. find sticky notes; --paginate + `jq -s add` so an early sticky isn't lost past page 1
 #    (GitLab returns notes newest-first; in-place edits keep the sticky at its original created_at).
 #    newest matching id is canonical, older matches are stale duplicates.
-MATCHES=$(glab api --paginate "projects/$PROJECT/merge_requests/$IID/notes?per_page=100" \
-  | jq -s 'add | [.[] | select(.body | contains("<!-- pr-review:sticky -->"))]')
-STICKY_ID=$(echo "$MATCHES" | jq -r 'max_by(.id).id // empty')
+#    Kept in a file because step 3 runs in a later call. If the lookup prints an error, stop.
+set -o pipefail
+glab api --paginate "projects/$PROJECT/merge_requests/$IID/notes?per_page=100" \
+  | jq -s 'add | [.[] | select(.body | contains("<!-- pr-review:sticky -->"))]' > "$PAYLOAD_DIR/matches.json" \
+  || { echo "STOP: sticky lookup failed"; exit 1; }
+STICKY_ID=$(jq -r 'max_by(.id).id // empty' "$PAYLOAD_DIR/matches.json"); echo "STICKY_ID=$STICKY_ID"
 
 # 2. build "$PAYLOAD_DIR/sticky.md" (same markers as GitHub)
 
-# 3. create when none exists, else PUT the newest in place + DELETE the stale duplicates (self-heal)
+# 3. create when none exists, else PUT the newest in place. Only once the response carries an
+#    id, DELETE the stale duplicates (self-heal).
 if [ -z "$STICKY_ID" ]; then
-  STICKY_ID=$(glab api -X POST "projects/$PROJECT/merge_requests/$IID/notes" \
-    --field body=@"$PAYLOAD_DIR/sticky.md" | jq -r '.id')
+  STICKY_JSON=$(glab api -X POST "projects/$PROJECT/merge_requests/$IID/notes" \
+    --field body=@"$PAYLOAD_DIR/sticky.md")
 else
-  glab api -X PUT "projects/$PROJECT/merge_requests/$IID/notes/$STICKY_ID" \
-    --field body=@"$PAYLOAD_DIR/sticky.md" > /dev/null
-  echo "$MATCHES" | jq -r ".[] | select(.id != $STICKY_ID) | .id" | while read -r OLD; do
-    glab api -X DELETE "projects/$PROJECT/merge_requests/$IID/notes/$OLD"
-  done
+  STICKY_JSON=$(glab api -X PUT "projects/$PROJECT/merge_requests/$IID/notes/$STICKY_ID" \
+    --field body=@"$PAYLOAD_DIR/sticky.md")
 fi
+STICKY_ID=$(printf '%s' "$STICKY_JSON" | jq -r '.id // empty')
+[ -n "$STICKY_ID" ] && [ -n "$MR_URL" ] \
+  || { echo "STOP: first sticky write not confirmed — delete nothing; see When a write fails"; exit 1; }
+jq -r ".[] | select(.id != $STICKY_ID) | .id" "$PAYLOAD_DIR/matches.json" | while read -r OLD; do
+  glab api -X DELETE "projects/$PROJECT/merge_requests/$IID/notes/$OLD"
+done
 STICKY_URL="$MR_URL#note_$STICKY_ID"   # note permalink = <mr-web-url>#note_<id>
+echo "STICKY_ID=$STICKY_ID STICKY_URL=$STICKY_URL"
 
 # 4. commit status — `name=` (not `context=`), state token `failed` (not `failure`)
 glab api -X POST "projects/$PROJECT/statuses/$HEAD" \
@@ -1425,14 +1489,33 @@ done
 #    JSON file, never interpolated into a shell string: backticks in finding markdown are
 #    command substitution inside double quotes, which is how inline code silently vanishes.
 jq -Rs '{body: .}' < "$PAYLOAD_DIR/sticky.md" > "$PAYLOAD_DIR/sticky-body.json"
-glab api -X PUT "projects/$PROJECT/merge_requests/$IID/notes/$STICKY_ID" \
-  -H "Content-Type: application/json" --input "$PAYLOAD_DIR/sticky-body.json"
+put_sticky() {
+  glab api -X PUT "projects/$PROJECT/merge_requests/$IID/notes/$STICKY_ID" \
+    -H "Content-Type: application/json" --input "$PAYLOAD_DIR/sticky-body.json" | jq -e '.id' >/dev/null
+}
+if put_sticky || put_sticky; then
+  echo "reconciled sticky ok"
+else
+  echo "reconciled sticky FAILED — publishing PARTIAL, skip step 7"
+  glab api -X POST "projects/$PROJECT/statuses/$HEAD" \
+    -f state="failed" -f name="pr-review" \
+    -f target_url="$STICKY_URL" -f description="PARTIAL — publish incomplete" \
+    | jq -e '.id' >/dev/null && echo "PARTIAL status ok" || echo "PARTIAL status FAILED"
+  exit 1
+fi
 
-# 7. re-publish the commit status from the reconciled sticky — step 4 published the tier
+# 7. only after step 6 printed ok: re-publish the commit status from the reconciled sticky — step 4 published the tier
 #    predicted before inline posting, and posted.log may have changed it.
-glab api -X POST "projects/$PROJECT/statuses/$HEAD" \
-  -f state="$STATUS_STATE" -f name="pr-review" \
-  -f target_url="$STICKY_URL" -f description="$STATUS_DESCRIPTION"
+post_status() {
+  glab api -X POST "projects/$PROJECT/statuses/$HEAD" \
+    -f state="$STATUS_STATE" -f name="pr-review" \
+    -f target_url="$STICKY_URL" -f description="$STATUS_DESCRIPTION" | jq -e '.id' >/dev/null
+}
+post_status || post_status && echo "final status ok" || echo "final status FAILED"
+
+# 8. only after 6 and 7 are both ok (otherwise see "When a write fails"): remove the payload
+#    dir, typing the path printed in step 0 rather than a variable. If the host refuses the
+#    removal, leave it; it is in the temp dir.
 ```
 
 ### Old inline comments
