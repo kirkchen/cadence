@@ -41,8 +41,10 @@ The PR carries **at most 300 changed lines, tests and any guard included**. The 
 
 Before changing production code, search the last 90 days of `git log` **and** merged PRs for an earlier fix of the same class: **same root cause**, not merely the same file or symptom.
 
-- **None** → follow `SKILL.md` § The Routine Contract, "Prefer a lint rule to a hand fix": a lint-catchable class gets the rule instead of a fix; otherwise fix by hand and record the missing rule in `## Observations`: the one that would have caught the class, or, if no rule could, the type or test that would.
-- **At least one** → (a)/(b) replace that rule, and any guard ships in the same PR as the fix. The PR does exactly one of:
+- **None** → a confirmed bug is always fixed. This replaces `SKILL.md` § The Routine Contract, "Prefer a lint rule to a hand fix", which ships the rule without the fix.
+  - **Lint-catchable** (as the contract defines it) → ship the fix and the lint rule in the same PR, with the rule shown to fail on the code as it was before the fix.
+  - **Not lint-catchable, or the rule would push the PR past 300 lines** → ship the fix alone and record the missing rule in `## Observations`: the one that would have caught the class, or, if no rule could, the type or test that would.
+- **At least one** → (a)/(b) replace that contract rule, and any guard ships in the same PR as the fix. The PR does exactly one of:
   - **(a) Guard it**: add a lint rule, shown to fail on the code as it was before one of those earlier fixes. Only if the class is not lint-catchable (as the contract defines it), use a type or test instead, shown the same way.
   - **(b) Defer it**: say why, and state the rule that should exist or link the open issue that covers it. Choose this when the guard would pull in more existing code than fits the 300-line ceiling.
 
@@ -53,7 +55,7 @@ Before changing production code, search the last 90 days of `git log` **and** me
 3. **Write the test. Watch it fail. Keep the output.**
 4. Sweep for siblings (above), before changing any production code — the sweep decides how much this PR carries.
 5. Run the repeat check (above).
-6. Then change production code (a lint-only PR adds the rule instead). Watch it pass. Repeat 3 and 6 for each sibling the sweep let through: its own test, red first, then its own fix.
+6. Then change production code. Watch it pass. Repeat 3 and 6 for each sibling the sweep let through: its own test, red first, then its own fix.
 7. Full verification.
 8. Open the PR.
 
@@ -70,19 +72,18 @@ Tests needing real infrastructure are slow, but concurrency and transaction bugs
 - Branch: `claude/logic-bugfixer/<YYYY-MM-DD>-<n>`
 - Title: `fix(<scope>): <summary>`
 - **One bug per PR** — the bug and every other site written the same way (see Sweep Siblings). Two different bugs are two PRs.
-- **Lint-only PR** (no earlier fix, lint-catchable class): title `build(lint): <summary>`. Production code stays as is and the failing test stays out of the diff. `## Red` shows that test failing and the rule rejecting the buggy code; `## Green` shows the rule accepting the corrected form. Exempt the existing sites the way the repo's lint allows, so verification passes, and list them in `## Sweep` as not fixed.
 - Required body sections:
   - `## Module` — which module, and why it was chosen
   - `## Bug` — the trigger sequence, step by step
   - `## Spec basis` — the violated invariant, quoted, with its source
   - `## Sweep` — the search as run (command or pattern, verbatim), and every hit with its disposition: fixed here, not a bug (with the reason), or left for `## Observations`
   - `## Repeat check` — never omitted; opens with this one line, any reasoning below it:
-    `Searched <what, since when> → <earlier PRs | none> → <no repeat | (a) guard added | (b) guard deferred>`
+    `Searched <what, since when> → <earlier PRs | none> → <no repeat: lint rule added | no repeat: fix only | (a) guard added | (b) guard deferred>`
     (a) is followed by the guard, (b) by the reason and the missing rule or its issue. If a search failed and no repeat turned up, the line is `Not checked: <reason>`
   - `## Red` — every new test failing, before its fix
   - `## Green` — the same tests passing, after
   - `## Verification` — command output
-  - `## Observations` — sites left by the sweep, suspicions with no reproducing test, and after a hand fix with no earlier one, a `Missing rule:` entry (`none` if empty)
+  - `## Observations` — sites left by the sweep, suspicions with no reproducing test, and after a fix-only PR with no repeat, a `Missing rule:` entry (`none` if empty)
 
 ## Forbidden
 
