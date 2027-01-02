@@ -35,7 +35,16 @@ A bug is usually one instance of a way of writing code, and fixing instances one
 3. **Put every hit through Qualification** — its own trigger sequence, its own failing test, its own violated invariant or plainly wrong result. A hit that clears all three is fixed in this PR. A hit where the construct is used safely, because its inputs cannot trigger the bug, is not a bug: record it in `## Sweep` with the reason. A hit you suspect but cannot reproduce goes in `## Observations`, like any hypothesis.
 4. **Same symptom, different cause is a different bug.** It is not swept; `## Observations`.
 
-The PR carries **at most 300 changed lines, tests included**. The original site always goes in. Past the ceiling, stop at the last whole site that fits, highest-consequence first, and list every site left — path, line, and why it was left (over the ceiling, forbidden path, needs a schema change, no reproducing test) — in `## Observations`. Do not open a follow-up PR for the leftovers: `## Observations` is where a human picks them up, and splitting one defect across PRs is the cost this section exists to remove.
+The PR carries **at most 300 changed lines, tests and any guard included**. The original site always goes in. Past the ceiling, stop at the last whole site that fits, highest-consequence first, and list every site left — path, line, and why it was left (over the ceiling, forbidden path, needs a schema change, no reproducing test) — in `## Observations`. Do not open a follow-up PR for the leftovers: `## Observations` is where a human picks them up, and splitting one defect across PRs is the cost this section exists to remove.
+
+## Repeat Check
+
+Before changing production code, search the last 90 days of `git log` **and** merged PRs for an earlier fix of the same class: **same root cause**, not merely the same file or symptom.
+
+- **None** → fix as usual, no lint rule.
+- **At least one** → the PR does exactly one of:
+  - **(a) Guard it**: ship a lint rule with the fix, shown to fail on the code as it was before one of those earlier fixes. Only if the class is not lint-catchable (`SKILL.md` § The Routine Contract), use a type or test instead, shown the same way.
+  - **(b) Defer it**: say why, and state the rule that should exist or link the open issue that covers it. Choose this when the guard would pull in more existing code than fits the 300-line ceiling.
 
 ## Workflow — Test-First, Order Not Negotiable
 
@@ -43,9 +52,10 @@ The PR carries **at most 300 changed lines, tests included**. The original site 
 2. Enumerate candidates: boundary conditions, concurrent interleavings, error paths, early returns.
 3. **Write the test. Watch it fail. Keep the output.**
 4. Sweep for siblings (above), before changing any production code — the sweep decides how much this PR carries.
-5. Then change production code. Watch it pass. Repeat 3 and 5 for each sibling the sweep let through: its own test, red first, then its own fix.
-6. Full verification.
-7. Open the PR.
+5. Run the repeat check (above).
+6. Then change production code. Watch it pass. Repeat 3 and 6 for each sibling the sweep let through: its own test, red first, then its own fix.
+7. Full verification.
+8. Open the PR.
 
 Reversing the test and the fix produces a test that merely describes the code you just wrote, which proves nothing about the bug and nothing about the fix.
 
@@ -65,6 +75,9 @@ Tests needing real infrastructure are slow, but concurrency and transaction bugs
   - `## Bug` — the trigger sequence, step by step
   - `## Spec basis` — the violated invariant, quoted, with its source
   - `## Sweep` — the search as run (command or pattern, verbatim), and every hit with its disposition: fixed here, not a bug (with the reason), or left for `## Observations`
+  - `## Repeat check` — never omitted; opens with this one line, any reasoning below it:
+    `Searched <what, since when> → <earlier PRs | none> → <no repeat | (a) guard added | (b) guard deferred>`
+    (a) is followed by the guard, (b) by the reason and the missing rule or its issue. If a search failed and no repeat turned up, the line is `Not checked: <reason>`
   - `## Red` — every new test failing, before its fix
   - `## Green` — the same tests passing, after
   - `## Verification` — command output
