@@ -8,6 +8,8 @@ Issue intake is not here: the one intake step that matters is understanding the 
 
 …plus **maintenance-routine**, scheduled upkeep that joins the same pipeline one stage earlier — it *produces* the PR the review skills then handle.
 
+…and **skill-retro**, a scheduled look back: it reads the records those runs leave and drafts issues where a skill's instructions did not work.
+
 ## The Problem
 
 ```
@@ -56,6 +58,11 @@ Cadence: *reads .claude/routines.md, checks HEAD is green, scans one cold
           subdirectory, applies three conditions to nine candidates*
          → two survive → one PR, with the search evidence attached
          → (most runs qualify nothing and open nothing — that's the design)
+
+cron: /cadence:skill-retro <target>
+Cadence: *reads .claude/retro.md, then the records written since its last report*
+         → one report comment, at most 3 issue drafts
+         → you decide which drafts become issues
 ```
 
 ## Skills
@@ -66,6 +73,7 @@ Cadence: *reads .claude/routines.md, checks HEAD is green, scans one cold
 | `/cadence:pr-review` | on PR open | Multi-role subagent dispatch — security, staff-engineer, sdet, spec-auditor — runs against the PR diff in isolated fresh contexts. Posts a sticky whose top is a decision layer for a reader who did not write the code (what the PR does, the choices it made for you, consequences by who is affected, what you must rule on) plus inline comments led by 現在 / 建議 / 修法 / 判斷. Has a HARD-GATE preventing main-session self-review (author bias). Reads the repo's own written standards (`CODING_STANDARDS.md`, `CONTRIBUTING.md`, module README conventions) and enforces them, so a rule a retro writes down is caught on the next PR. On a PR that touches UI it also compares the changed screens with sibling screens and any documented UI rules (non-blocking suggestions), and adds a `UI changed — needs human visual check` line to the sticky: it does not judge visual design, so looking at the rendered screen stays with a person or another process. |
 | `/cadence:pr-babysit` | until merge | Watches PR/MR until CI is green and every valid reviewer feedback is addressed. Triages comments — including the P3 / Q findings that exist only in pr-review's sticky — replies inline, escalates 3-round bot deadlocks. Reports ready-to-merge (never auto-merges). |
 | `/cadence:maintenance-routine <archetype>` | scheduled | One mechanical upkeep pass over the repo — 7 archetypes from dead-code removal to abstraction flattening. Reads per-repo parameters from `.claude/routines.md`, opens small PRs with evidence attached, never merges, and opens nothing when nothing qualifies. |
+| `/cadence:skill-retro <target>` | scheduled | Reads the records unattended runs left since the previous report, finds where a skill's instructions made agents work around them, and posts one report plus at most 3 issue drafts as comments on one issue. Reads per-repo parameters from `.claude/retro.md`. Never opens an issue and never changes code. |
 
 ## Why these skills, separately
 
@@ -74,7 +82,8 @@ Each skill targets a distinct stage with its own bias profile and output target:
 - **self-review** is cross-model (codex grades Claude's diff) because same-model self-review collapses. Output is back-to-you.
 - **pr-review** is multi-role *and* main-session-isolated because PR review needs perspective diversity *and* a clean context. Output is GitHub/GitLab sticky + inline.
 - **pr-babysit** is sequential and CI-driven because it's a wait-loop, not a review. Output is patches + thread replies.
-- **maintenance-routine** is the only one with no human at the start, so its design centre is refusal, not detection — it has to be safe to ignore for a month. Output is a PR or an explicit nothing.
+- **maintenance-routine** opens PRs with no human at the start, so its design centre is refusal, not detection — it has to be safe to ignore for a month. Output is a PR or an explicit nothing.
+- **skill-retro** also runs unattended, but looks at the skills rather than the code, across many runs rather than one. Output is a report and drafts; a person opens the issues.
 
 Trying to fold these into one skill loses either the bias isolation or the workflow fit.
 
@@ -110,7 +119,7 @@ claude --plugin-dir /path/to/cadence
 # point ~/.claude/plugins/marketplace.json at this repo
 ```
 
-Skills become `/cadence:self-review`, `/cadence:pr-review`, `/cadence:pr-babysit`, `/cadence:maintenance-routine`.
+Skills become `/cadence:self-review`, `/cadence:pr-review`, `/cadence:pr-babysit`, `/cadence:maintenance-routine`, `/cadence:skill-retro`.
 
 ### Codex CLI
 
@@ -122,7 +131,8 @@ The repo includes `.agents/plugins/marketplace.json` and `plugins/cadence/` over
 - `codex` CLI installed (only for `self-review`)
 - Project with `package.json` or `Makefile` (for test-command detection in `self-review`)
 - `.claude/routines.md` committed in the target repo (only for `maintenance-routine`)
-- A scheduler to fire `maintenance-routine` — cron, CI schedule, or an agent workbench with a time trigger. Cadence provides the pass, not the clock.
+- `.claude/retro.md` in the repo the run starts in, and one open issue there to receive reports (only for `skill-retro`)
+- A scheduler to fire `maintenance-routine` and `skill-retro` — cron, CI schedule, or an agent workbench with a time trigger. Cadence provides the pass, not the clock.
 
 ## Repository Layout
 
@@ -137,7 +147,8 @@ cadence/
 │   ├── self-review/SKILL.md
 │   ├── pr-review/SKILL.md + 4 role prompts (sdet, security, staff-engineer, spec-auditor)
 │   ├── pr-babysit/SKILL.md
-│   └── maintenance-routine/SKILL.md + routines/ (7 archetype files)
+│   ├── maintenance-routine/SKILL.md + routines/ (7 archetype files)
+│   └── skill-retro/SKILL.md
 ├── CLAUDE.md                          # AGENTS.md → CLAUDE.md symlink
 └── LICENSE                            # MIT
 ```

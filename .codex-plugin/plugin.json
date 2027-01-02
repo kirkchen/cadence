@@ -1,7 +1,7 @@
 {
   "name": "cadence",
   "version": "0.7.0",
-  "description": "PR lifecycle skills: self-review (pre-push) → pr-review (on-PR, 4-role subagent dispatch) → pr-babysit (until merge), plus maintenance-routine (scheduled upkeep).",
+  "description": "PR lifecycle skills: self-review (pre-push) → pr-review (on-PR, 4-role subagent dispatch) → pr-babysit (until merge), plus maintenance-routine (scheduled upkeep) and skill-retro (scheduled report and issue drafts from run records).",
   "author": {
     "name": "Kirk Chen"
   },
