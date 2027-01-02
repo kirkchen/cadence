@@ -208,7 +208,7 @@ Hygiene followups (N):
 Continuing the loop will likely surface more hygiene from the same code paths.
 
 Your call:
-  (s) ship — open a single follow-up issue collecting the hygiene items, mark PR ready-to-merge
+  (s) ship — record the hygiene items as one follow-up, where step 6 says, mark PR ready-to-merge
   (p) polish — keep looping (override the gate for this round)
   (r) re-review-full — challenge whether the self-loop missed anything (force `mode=full` on next pr-review)
 ```
@@ -270,7 +270,7 @@ Audit verdict per finding:
   <id>: defer     — <followup issue suggestion>
 
 Your call:
-  (a) accept all verdicts (post wontfix replies via template, address modify items, open defer issues)
+  (a) accept all verdicts (post wontfix replies via template, address modify items, record defers where step 6 says)
   (m) modify a specific verdict — say which finding-id and target verdict
   (s) ship — accept all wontfix + defer as-is, mark PR ready-to-merge
   (p) override audit — treat as normal iter, loop back to step 1
@@ -344,7 +344,7 @@ Blockers (if any): <description + what I tried>
 Next command: gh pr merge --squash <id>   # or: glab mr merge <id>
 ```
 
-After the report, if there are out-of-scope items, ask once: open follow-up issues for which ones? Open only the ones the user picks (`gh issue create` / `glab issue create`), and edit the report's reply on each MR/PR comment to link the new issue.
+After the report, if there are out-of-scope items, ask once: open follow-up issues for which ones? Open only the ones the user picks, in the project's tracker: when the repo has `docs/agents/issue-tracker.md`, use its create recipe; when it has `beat/` and no such file, planned work lives in Beat's route files, so open no issue and list the picked items for `/beat:explore`; otherwise `gh issue create` / `glab issue create`. Then edit the report's reply on each MR/PR comment to link the new issue, or to say where the item went.
 
 ## What I never do without asking
 
