@@ -41,9 +41,9 @@ The PR carries **at most 300 changed lines, tests and any guard included**. The 
 
 Before changing production code, search the last 90 days of `git log` **and** merged PRs for an earlier fix of the same class: **same root cause**, not merely the same file or symptom.
 
-- **None** → fix as usual, no lint rule.
-- **At least one** → the PR does exactly one of:
-  - **(a) Guard it**: ship a lint rule with the fix, shown to fail on the code as it was before one of those earlier fixes. Only if the class is not lint-catchable (`SKILL.md` § The Routine Contract), use a type or test instead, shown the same way.
+- **None** → follow `SKILL.md` § The Routine Contract, "Prefer a lint rule to a hand fix": a lint-catchable class gets the rule instead of a fix; otherwise fix by hand and record the missing rule in `## Observations`: the one that would have caught the class, or, if no rule could, the type or test that would.
+- **At least one** → (a)/(b) replace that rule, and any guard ships in the same PR as the fix. The PR does exactly one of:
+  - **(a) Guard it**: add a lint rule, shown to fail on the code as it was before one of those earlier fixes. Only if the class is not lint-catchable (as the contract defines it), use a type or test instead, shown the same way.
   - **(b) Defer it**: say why, and state the rule that should exist or link the open issue that covers it. Choose this when the guard would pull in more existing code than fits the 300-line ceiling.
 
 ## Workflow — Test-First, Order Not Negotiable
@@ -53,7 +53,7 @@ Before changing production code, search the last 90 days of `git log` **and** me
 3. **Write the test. Watch it fail. Keep the output.**
 4. Sweep for siblings (above), before changing any production code — the sweep decides how much this PR carries.
 5. Run the repeat check (above).
-6. Then change production code. Watch it pass. Repeat 3 and 6 for each sibling the sweep let through: its own test, red first, then its own fix.
+6. Then change production code (a lint-only PR adds the rule instead). Watch it pass. Repeat 3 and 6 for each sibling the sweep let through: its own test, red first, then its own fix.
 7. Full verification.
 8. Open the PR.
 
@@ -70,6 +70,7 @@ Tests needing real infrastructure are slow, but concurrency and transaction bugs
 - Branch: `claude/logic-bugfixer/<YYYY-MM-DD>-<n>`
 - Title: `fix(<scope>): <summary>`
 - **One bug per PR** — the bug and every other site written the same way (see Sweep Siblings). Two different bugs are two PRs.
+- **Lint-only PR** (no earlier fix, lint-catchable class): title `build(lint): <summary>`. Production code stays as is and the failing test stays out of the diff. `## Red` shows that test failing and the rule rejecting the buggy code; `## Green` shows the rule accepting the corrected form. Exempt the existing sites the way the repo's lint allows, so verification passes, and list them in `## Sweep` as not fixed.
 - Required body sections:
   - `## Module` — which module, and why it was chosen
   - `## Bug` — the trigger sequence, step by step
@@ -81,7 +82,7 @@ Tests needing real infrastructure are slow, but concurrency and transaction bugs
   - `## Red` — every new test failing, before its fix
   - `## Green` — the same tests passing, after
   - `## Verification` — command output
-  - `## Observations` — sites left by the sweep, and suspicions with no reproducing test (`none` if empty)
+  - `## Observations` — sites left by the sweep, suspicions with no reproducing test, and after a hand fix with no earlier one, a `Missing rule:` entry (`none` if empty)
 
 ## Forbidden
 
