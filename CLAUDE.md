@@ -12,6 +12,7 @@ Cadence is a Claude Code / Codex plugin shipping skills for the AI coding lifecy
 - `pr-review` — on-PR multi-role subagent dispatch (4 fresh role contexts)
 - `pr-babysit` — until-merge CI watch + reviewer-feedback triage
 - `maintenance-routine` — scheduled mechanical upkeep, 7 archetypes; produces PRs that enter the pipeline above
+- `skill-retro` — scheduled look back over run records; posts a report and issue drafts for a person to review
 
 Each skill lives in `skills/<name>/SKILL.md`. There is **no application code** — cadence is purely a set of SKILL.md prompts.
 
@@ -31,9 +32,10 @@ skills/
 │   ├── spec-auditor-prompt.md
 │   └── staff-engineer-prompt.md
 ├── pr-babysit/SKILL.md
-└── maintenance-routine/
-    ├── SKILL.md
-    └── routines/          # 7 archetype files
+├── maintenance-routine/
+│   ├── SKILL.md
+│   └── routines/          # 7 archetype files
+└── skill-retro/SKILL.md
 ```
 
 The dual-manifest layout means one repo serves both Claude Code (`.claude-plugin/` + repo root) and Codex (`plugins/cadence/` overlay via symlinks). Single source of truth in `skills/`.
@@ -46,8 +48,9 @@ The dual-manifest layout means one repo serves both Claude Code (`.claude-plugin
 4. **`pr-babysit` never auto-merges.** It reports ready-to-merge and stops. Merge is a human decision.
 5. **No intake skills.** `triage-issue` / `investigate-issue` were retired in 2026-11: the only intake question that gates anything is "can an agent take this now", and `/beat:explore` + `/beat:to-issue` answer it. Do not reintroduce label bookkeeping here.
 6. **No project-specific assumptions in skill text.** Cadence is meant to be repo-agnostic. Hardcoded paths, internal hostnames, project names, language defaults → reject in review. `maintenance-routine` is the sharpest test of this rule, because it was extracted from a codebase-specific original: anything naming a path, a package manager or an internal symbol belongs in the target repo's `.claude/routines.md`, never in the skill. A generalisable rule that has leaked *out* into a repo config is the same bug in the other direction — pull it back.
-7. **`maintenance-routine` never merges, and never opens an empty PR.** It runs unattended, so it is the one skill whose failure mode is unsupervised. Both rules exist so a run that finds nothing costs nothing: the qualification tests are meant to reject most candidates, and "scanned X, nothing qualified" is a successful run. Any change that makes a routine more likely to produce a PR needs to argue why the merge rate will hold.
+7. **`maintenance-routine` never merges, and never opens an empty PR.** It runs unattended, so its failure mode is unsupervised. Both rules exist so a run that finds nothing costs nothing: the qualification tests are meant to reject most candidates, and "scanned X, nothing qualified" is a successful run. Any change that makes a routine more likely to produce a PR needs to argue why the merge rate will hold.
 8. **`maintenance-routine` refuses to run without config.** No `.claude/routines.md` → stop and print the schema. No green baseline at HEAD → stop and report. Do not add inference fallbacks for either: guessing forbidden paths is how a routine ends up editing migrations, and a red baseline makes every safety claim in the resulting PR unfalsifiable.
+9. **`skill-retro` never opens an issue, and refuses to run without config.** Its only write is a comment on the configured report issue; whether a draft becomes an issue is a human decision. No `.claude/retro.md`, or no section for the target → stop and print the schema. Do not add inference fallbacks: a guessed report issue or decision account means posting in the wrong place, or obeying the wrong person.
 
 ## Updating Skills
 
